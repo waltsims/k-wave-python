@@ -44,7 +44,7 @@ If a command fails, include its error.
 
 ```shell
 python -c "import platform, sys; print('Python:', sys.version); print('OS:', platform.platform()); print('Architecture:', platform.machine())"
-python -m pip show k-wave-python numpy scipy
+python -c "from importlib.metadata import distributions; names = {'k-wave-python', 'numpy', 'scipy'}; found = {d.metadata['Name'].lower(): d.version for d in distributions() if d.metadata['Name']}; print('\n'.join(name + ': ' + found.get(name, 'not installed') for name in sorted(names)))"
 ```
 
 For GPU runs, also include the GPU model and driver information from `nvidia-smi`.
