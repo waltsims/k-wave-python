@@ -138,6 +138,7 @@ def kspaceFirstOrder(
     num_threads: Optional[int] = None,
     device_num: Optional[int] = None,
     binary_path: Optional[str] = None,
+    progress_callback=None,
 ) -> dict:
     """Run a k-Wave simulation.
 
@@ -203,6 +204,8 @@ def kspaceFirstOrder(
             only).  If ``None`` a temporary directory is created and cleaned
             up automatically after the run.  Set explicitly to inspect or
             reuse the HDF5 files.  Default ``None``.
+        progress_callback: Optional Python-backend callback (step, total) after
+            each timestep, including quiet runs. C++ callbacks are unsupported.
         quiet: Suppress progress output.  Default ``False``.
         debug: Print detailed diagnostic output.  Default ``False``.
         num_threads: Thread count for the C++ OMP binary.  ``None`` uses all
@@ -235,6 +238,9 @@ def kspaceFirstOrder(
 
     validate_simulation(kgrid, medium, source, sensor, pml_size=pml_size)
 
+    if backend == "cpp" and progress_callback is not None:
+        raise ValueError("progress_callback is supported only by the Python backend.")
+
     # --- Shared pre-processing (both backends) ---
 
     if not pml_inside:
@@ -265,7 +271,7 @@ def kspaceFirstOrder(
             pml_alpha=pml_alpha,
             quiet=quiet,
             dtype=dtype,
-        ).run()
+        ).run(progress_callback=progress_callback)
 
     elif backend == "cpp":
         from kwave.solvers.cpp_simulation import CppSimulation

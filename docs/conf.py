@@ -99,3 +99,6 @@ autodoc_class_signature = "separated"
 
 # Remove module name from object names
 add_module_names = False
+
+# Publish agent discovery at the documentation root.
+html_extra_path = ["llms.txt"]
