@@ -1,0 +1,7 @@
+# k-wave-python
+
+> Acoustic wave simulation in Python, with a stateless planning and execution API.
+
+- [Agent guide](https://k-wave-python.readthedocs.io/en/latest/get_started/agents.html): configuration, CLI, units, manifests, and errors.
+- [Unified solver](https://k-wave-python.readthedocs.io/en/latest/kwave.kspaceFirstOrder.html): Python simulation API.
+- [Examples](https://github.com/waltsims/k-wave-python/tree/master/examples): runnable scientific examples.
