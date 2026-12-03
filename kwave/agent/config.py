@@ -405,7 +405,7 @@ def plan(config):
         "expanded_N": expanded,
         "sensor_points": count,
         "recorded_time_points": nt,
-        "sensor_order": "input_coordinates" if cartesian else "C",
+        "sensor_order": ("F" if int(grid.Nt) > 1 else "C") if opts["backend"] == "cpp" else ("input_coordinates" if cartesian else "C"),
         "cfl": float(np.max(objects[1].sound_speed) * grid.dt / min(grid.spacing)),
         "memory": {
             "input_bytes": input_bytes,

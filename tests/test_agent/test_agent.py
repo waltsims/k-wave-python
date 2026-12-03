@@ -320,6 +320,7 @@ def test_cpp_real(tmp_path, cpp_available):
     assert manifest["outputs"]["p"]["shape"] == [6, 2]
     assert manifest["outputs"]["p"]["axes"] == ["time", "sensor"]
     assert manifest["outputs"]["p"]["sensor_order"] == "F"
+    assert manifest["derived"]["sensor_order"] == "F"
     assert manifest["versions"]["binary"]
     assert manifest["outputs"]["p"]["nonfinite_count"] == 0
 
@@ -589,6 +590,7 @@ def test_cpp_nt_one_and_ambiguous_count(tmp_path, cpp_available):
     cfg["grid"]["Nt"] = 1
     manifest = run(cfg, tmp_path / "cpp")
     assert manifest["outputs"]["p"]["axes"] == ["sensor"]
+    assert manifest["derived"]["sensor_order"] == "C"
     cfg["grid"]["Nt"] = 2
     with pytest.raises(KWaveInputError, match="ambiguous"):
         plan(cfg)
@@ -629,3 +631,12 @@ def test_shared_time_error_field_and_cpp_callback():
     cfg["options"]["backend"] = "cpp"
     with pytest.raises(ValueError, match="progress_callback"):
         kspaceFirstOrder(*objects, **cfg["options"], progress_callback=lambda *args: None)
+
+
+def test_recipe_without_arguments(tmp_path):
+    environment = dict(os.environ, TMPDIR=str(tmp_path))
+    result = subprocess.run([sys.executable, str(ROOT / "examples/agent_recipes.py")], env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    output = Path(result.stdout.strip().removeprefix("Results: "))
+    assert output.is_relative_to(tmp_path)
+    assert (output / "pressure.png").is_file()

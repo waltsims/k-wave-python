@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import tempfile
 from pathlib import Path
 
 import matplotlib
@@ -67,5 +68,8 @@ def main(out):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", required=True)
-    main(parser.parse_args().out)
+    parser.add_argument("--out", help="New output directory; defaults to a unique temporary directory")
+    args = parser.parse_args()
+    output = args.out or str(Path(tempfile.mkdtemp(prefix="kwpy-recipes-")) / "results")
+    main(output)
+    print(f"Results: {output}")
