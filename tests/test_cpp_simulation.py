@@ -109,11 +109,12 @@ class TestResolveBinaryPath:
         (["u", "ux_staggered", "uy_final"], 1, ["--u_final", "--u_non_staggered_raw", "--u_raw", "-s", "1"]),
     ],
 )
-def test_record_flags(record, start, flags, monkeypatch):
+def test_record_flags(record, start, flags, monkeypatch, tmp_path):
     """Issue #809: sensor.record / record_start_index become binary output flags."""
     sensor = SimpleNamespace(mask=None, record=record, record_start_index=start)
     sim = CppSimulation(SimpleNamespace(dim=2, Nt=9), None, None, sensor, pml_size=(2, 2), pml_alpha=(2, 2))
-    monkeypatch.setattr(CppSimulation, "_resolve_binary_path", staticmethod(lambda device, binary_path=None: Path(sys.executable)))
+    (tmp_path / "binary").touch()  # _execute sets the exec bit, so it must be a file we own
+    monkeypatch.setattr(CppSimulation, "_resolve_binary_path", staticmethod(lambda device, binary_path=None: tmp_path / "binary"))
     monkeypatch.setattr(subprocess, "run", lambda command, **kw: setattr(sim, "command", command))
     sim._execute("in.h5", "out.h5", device="cpu", num_threads=None, device_num=None, quiet=False, debug=False)
     assert sim.command[5:] == flags
