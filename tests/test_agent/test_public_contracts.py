@@ -1,0 +1,234 @@
+"""Public-contract regressions for planning and execution."""
+
+import json
+import os
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from kwave.agent import KWaveInputError, plan, run
+from kwave.agent.cli import main
+from kwave.kgrid import kWaveGrid
+from kwave.kmedium import kWaveMedium
+from kwave.ksensor import kSensor
+from kwave.ksource import kSource
+from kwave.kspaceFirstOrder import kspaceFirstOrder
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def simulation_case(ndim=2, sensors=3, steps=40):
+    shape = (16,) * ndim
+    pressure = np.zeros(shape)
+    pressure[(8,) * ndim] = 1.0
+    mask = np.zeros(shape, dtype=bool)
+    indices = np.random.default_rng(42).choice(mask.size, sensors, replace=False)
+    mask.ravel()[indices] = True
+    config = {
+        "grid": {"N": list(shape), "spacing": [1e-4] * ndim, "Nt": steps, "dt": 1e-8},
+        "medium": {"sound_speed": 1500, "density": 1000},
+        "source": {"p0": pressure.tolist()},
+        "sensor": {"mask": mask.tolist(), "record": ["p"]},
+        "options": {"pml_size": 2, "smooth_p0": False},
+    }
+    grid = kWaveGrid(list(shape), [1e-4] * ndim)
+    grid.setTime(steps, 1e-8)
+    medium = kWaveMedium(sound_speed=1500, density=1000)
+    source = kSource()
+    source.p0 = pressure
+    sensor = kSensor(mask=mask)
+    return config, (grid, medium, source, sensor)
+
+
+@pytest.mark.parametrize("ndim", [2, 3])
+@pytest.mark.parametrize("sensors,steps", [(3, 40), (40, 40), (1, 40), (3, 1), (1, 1)])
+def test_public_solver_and_agent_share_sensor_time_contract(tmp_path, ndim, sensors, steps, cpp_available):
+    config, objects = simulation_case(ndim, sensors, steps)
+    expected = kspaceFirstOrder(*objects, **config["options"], quiet=True)["p"]
+    actual = kspaceFirstOrder(*objects, **config["options"], backend="cpp", num_threads=1, quiet=True)["p"]
+    assert expected.shape == actual.shape == (sensors, steps)
+    assert actual.flags.c_contiguous
+    np.testing.assert_allclose(actual, expected, atol=5e-7, rtol=5e-4)
+    if np.linalg.norm(expected):
+        assert np.linalg.norm(actual - expected) / np.linalg.norm(expected) < 1e-5
+    config["options"].update(backend="cpp", num_threads=1)
+    manifest = run(config, tmp_path / "run")
+    np.testing.assert_allclose(np.load(tmp_path / "run/p.npy"), actual, atol=1e-7, rtol=1e-5)
+    assert manifest["outputs"]["p"]["axes"] == ["sensor", "time"]
+    assert manifest["outputs"]["p"]["sensor_order"] == "C"
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_singular_absorption_fails_planning(tmp_path, capsys, backend):
+    config, objects = simulation_case()
+    config["medium"].update(alpha_coeff=0.5, alpha_power=1.0)
+    config["options"]["backend"] = backend
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    assert main(["plan", str(path)]) == 2
+    output = capsys.readouterr()
+    error = json.loads(output.out)["errors"][0]
+    assert error["field"] == "medium.alpha_power"
+    assert output.err == ""
+    objects[1].alpha_coeff = 0.5
+    objects[1].alpha_power = 1.0
+    with pytest.raises(KWaveInputError, match="singular"):
+        kspaceFirstOrder(*objects, **config["options"], quiet=True)
+    assert not (tmp_path / "config.arrays").exists()
+
+
+def test_no_dispersion_allows_unity_absorption(tmp_path):
+    config, _ = simulation_case()
+    config["medium"].update(alpha_coeff=0.5, alpha_power=1.0, alpha_mode="no_dispersion")
+    assert plan(config)
+    manifest = run(config, tmp_path / "run")
+    assert manifest["status"] == "ok"
+    assert np.isfinite(np.load(tmp_path / "run/p.npy")).all()
+
+
+def test_cpp_near_unity_warns_during_plan():
+    config, _ = simulation_case()
+    config["options"]["backend"] = "cpp"
+    config["medium"].update(alpha_coeff=0.5, alpha_power=1.01)
+    resolved = plan(config)
+    assert any("dispersion-singular" in warning["message"] for warning in resolved.warnings)
+
+
+@pytest.mark.parametrize("field", ["sound_speed", "density"])
+def test_invalid_medium_precedes_automatic_time(tmp_path, capsys, field):
+    config, _ = simulation_case()
+    config["grid"].pop("Nt")
+    config["grid"].pop("dt")
+    config["grid"]["cfl"] = 0.3
+    config["medium"][field] = 0
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    assert main(["plan", str(path)]) == 2
+    output = capsys.readouterr()
+    assert json.loads(output.out)["errors"][0]["field"] == "medium." + field
+    assert output.err == ""
+
+
+def test_planning_warnings_remain_structured(tmp_path, capsys):
+    config, _ = simulation_case()
+    config["medium"].update(alpha_coeff=0.1, alpha_power=4)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    assert main(["plan", str(path)]) == 0
+    output = capsys.readouterr()
+    warnings = json.loads(output.out)["warnings"]
+    assert [warning["code"] for warning in warnings] == ["ALPHA_POWER_RANGE"]
+    assert output.err == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_planning_does_not_execute_and_run_preserves_binary_error(tmp_path, capsys, stream):
+    marker = tmp_path / "executed"
+    binary = tmp_path / "solver"
+    redirect = " >&2" if stream == "stderr" else ""
+    binary.write_text(f"#!/bin/sh\ntouch '{marker}'\necho 'Illegal value of alpha_power'{redirect}\nexit 7\n")
+    binary.chmod(0o700)
+    config, _ = simulation_case()
+    config["options"].update(backend="cpp", binary_path=str(binary))
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    assert main(["plan", str(path)]) == 0
+    assert not marker.exists()
+    capsys.readouterr()
+    assert main(["run", str(path), "--out", str(tmp_path / "run")]) == 5
+    output = capsys.readouterr()
+    error = json.loads(output.out)["errors"][0]
+    assert marker.exists()
+    assert error["code"] == "BACKEND_FAILED"
+    assert "Illegal value of alpha_power" in error["message"]
+    assert error["returncode"] == 7
+    failure = json.loads((tmp_path / "run/failure.json").read_text())
+    assert {key: failure[key] for key in error} == error
+    assert not (tmp_path / "run/manifest.json").exists()
+    for line in output.err.splitlines():
+        assert json.loads(line)["event"] != "completed"
+
+
+def test_nonfinite_cli_is_failure(tmp_path, capsys, monkeypatch):
+    config, _ = simulation_case()
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    monkeypatch.setattr("kwave.agent.artifacts.kspaceFirstOrder", lambda *a, **k: {"p": np.full((3, 40), np.inf)})
+    assert main(["run", str(path), "--out", str(tmp_path / "run")]) == 5
+    output = capsys.readouterr()
+    error = json.loads(output.out)["errors"][0]
+    assert error["code"] == "NONFINITE_RESULT"
+    assert "120 non-finite" in error["message"]
+    assert not (tmp_path / "run/manifest.json").exists()
+    assert np.isinf(np.load(tmp_path / "run/p.npy")).all()
+    assert "completed" not in [json.loads(line)["event"] for line in output.err.splitlines()]
+
+
+def test_repeated_and_concurrent_plans_reuse_arrays(tmp_path):
+    config, _ = simulation_case()
+    config.pop("sensor")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    with ThreadPoolExecutor(3) as pool:
+        docs = list(pool.map(lambda _: plan(path).to_dict(), range(3)))
+    assert docs[0] == docs[1] == docs[2] == plan(path).to_dict()
+    assert "mask" not in docs[0]["sensor"]
+    assert len(list((tmp_path / "config.arrays").iterdir())) == 1
+    original = np.load(docs[0]["source"]["p0"]["path"]).copy()
+    config["source"]["p0"][1][1] = 2.0
+    path.write_text(json.dumps(config))
+    changed = plan(path).to_dict()
+    assert changed["source"]["p0"]["path"] != docs[0]["source"]["p0"]["path"]
+    np.testing.assert_array_equal(np.load(docs[0]["source"]["p0"]["path"]), original)
+    assert len(list((tmp_path / "config.arrays").iterdir())) == 2
+
+
+def test_omitted_mask_replays_without_mask_file(tmp_path):
+    config, objects = simulation_case()
+    config.pop("sensor")
+    objects[-1].mask = np.ones((16, 16), dtype=bool)
+    expected = kspaceFirstOrder(*objects, **config["options"], quiet=True)["p"]
+    manifest = run(config, tmp_path / "first")
+    assert "mask" not in manifest["config"]["sensor"]
+    assert len(list((tmp_path / "first/inputs").iterdir())) == 1
+    np.testing.assert_array_equal(np.load(tmp_path / "first/p.npy"), expected)
+    shutil.move(tmp_path / "first", tmp_path / "moved")
+    run(tmp_path / "moved/resolved.json", tmp_path / "replay")
+    np.testing.assert_array_equal(np.load(tmp_path / "replay/p.npy"), expected)
+
+
+def test_modified_content_named_array_is_rejected(tmp_path):
+    config, _ = simulation_case()
+    document = plan(config, array_dir=tmp_path).to_dict()
+    np.save(document["source"]["p0"]["path"], np.zeros((16, 16)))
+    with pytest.raises(KWaveInputError, match="modified"):
+        plan(config, array_dir=tmp_path)
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_progress_throttling_keeps_first_and_last_step(tmp_path, capsys, monkeypatch):
+    config, _ = simulation_case(steps=40)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    monkeypatch.setattr("kwave.agent.cli.time.monotonic", lambda: 1.0)
+    assert main(["run", str(path), "--out", str(tmp_path / "run")]) == 0
+    output = capsys.readouterr()
+    events = [json.loads(line) for line in output.err.splitlines()]
+    assert [event["step"] for event in events if event["event"] == "progress"] == [1, 40]
+    assert events[0]["event"] == "started"
+    assert events[-1]["event"] == "completed"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX launcher")
+def test_checkout_launcher_requires_its_environment(tmp_path):
+    launcher = tmp_path / "kwpy"
+    shutil.copy2(ROOT / "kwpy", launcher)
+    result = subprocess.run([str(launcher), "--help"], capture_output=True, text=True)
+    assert result.returncode == 3
+    assert "uv sync" in result.stderr
+    assert result.stdout == ""

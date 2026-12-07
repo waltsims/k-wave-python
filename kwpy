@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run from a checkout using its installed environment; installed packages expose kwpy.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    exec "$ROOT/.venv/bin/python" -m kwave.agent.cli "$@"
+fi
+printf '%s\n' "kwpy: project environment missing. Run 'uv sync --extra test --extra dev' in $ROOT." >&2
+exit 3

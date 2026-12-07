@@ -1,0 +1,27 @@
+name: Agent interface
+on:
+  pull_request:
+  push:
+    branches: [master, v0.6.3]
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    env:
+      KWPY_REQUIRE_CPP: "1"
+      OMP_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y libgl1 libhdf5-103-1t64 libhdf5-hl-100t64 libgomp1
+      - run: uv sync --extra test --extra dev
+      - run: uv run pytest tests/test_agent tests/test_validation.py --cov=kwave.agent --cov=kwave.errors --cov-branch --cov-report=term-missing --cov-fail-under=95
+      - run: uv run examples/agent_recipes.py --out /tmp/kwpy-recipes
+      - run: uv build

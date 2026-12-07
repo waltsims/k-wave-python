@@ -117,3 +117,7 @@ def _generate_figures(app):
 
 def setup(app):
     app.connect("builder-inited", _generate_figures)
+
+
+# Publish agent discovery at the documentation root.
+html_extra_path = ["llms.txt"]
