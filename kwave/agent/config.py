@@ -416,9 +416,16 @@ def _prepare_objects(config, base):
 def _prepare_simulation(config, base):
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter("always")
-        resolved, objects, cartesian = _prepare_objects(config, base)
-    notices = list({str(w.message): warning_record(w.message) for w in captured}.values())
-    return resolved, objects, notices, cartesian
+        try:
+            resolved, objects, cartesian = _prepare_objects(config, base)
+        except Exception as exc:
+            exc.kwave_warnings = _planning_warnings(captured)
+            raise
+    return resolved, objects, _planning_warnings(captured), cartesian
+
+
+def _planning_warnings(captured):
+    return list({str(w.message): warning_record(w.message) for w in captured}.values())
 
 
 def plan(config, *, array_dir=None) -> ResolvedSimulation:
@@ -436,9 +443,15 @@ def plan(config, *, array_dir=None) -> ResolvedSimulation:
     except KWaveInputError:
         raise
     except (ValueError, TypeError, AssertionError) as exc:
-        fail("config", str(exc))
-    validate_backend(resolved["options"])
-    resolved = save_arrays(resolved, array_dir)
+        error = KWaveInputError(str(exc), field="config")
+        error.kwave_warnings = getattr(exc, "kwave_warnings", [])
+        raise error from exc
+    try:
+        validate_backend(resolved["options"])
+        resolved = save_arrays(resolved, array_dir)
+    except Exception as exc:
+        exc.kwave_warnings = notices
+        raise
     return ResolvedSimulation(
         json.dumps(resolved, allow_nan=False, sort_keys=True),
         json.dumps(notices, allow_nan=False),
