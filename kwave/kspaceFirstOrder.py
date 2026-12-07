@@ -60,15 +60,14 @@ def _expand_for_pml_outside(kgrid, medium, source, sensor, pml_size):
     # s_mask intentionally excluded — stress sources are not yet implemented (raises NotImplementedError)
     expanded_source = _expand_obj(source, ("p0", "p_mask", "u_mask"), pml_size, kgrid.N, edge_val=0)
 
-    if sensor is None or getattr(sensor, "mask", None) is None:
-        # No mask means "record everywhere": that is the user's grid, not the PML padding around it
-        expanded_sensor = kSensor() if sensor is None else copy.copy(sensor)
-        user_shape = tuple(int(n) for n in kgrid.N)
-        expanded_sensor.mask = expand_matrix(np.ones(user_shape, dtype=bool), list(pml_size), 0)
-    elif not _is_cartesian_mask(sensor.mask, kgrid.dim):
-        expanded_sensor = _expand_obj(sensor, ("mask",), pml_size, kgrid.N, edge_val=0)
-    else:
+    mask = getattr(sensor, "mask", None)
+    if mask is not None and _is_cartesian_mask(mask, kgrid.dim):
         expanded_sensor = sensor
+    else:
+        # No mask (or a scalar one) means "record everywhere": the user's grid, not the PML padding around it
+        expanded_sensor = kSensor() if sensor is None else copy.copy(sensor)
+        mask = np.broadcast_to(True if mask is None else np.asarray(mask).reshape(-1), int(np.prod(kgrid.N))).reshape(kgrid.N)
+        expanded_sensor.mask = expand_matrix(mask, list(pml_size), 0)
 
     return expanded_kgrid, expanded_medium, expanded_source, expanded_sensor
 

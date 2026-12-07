@@ -446,7 +446,7 @@ def test_legacy_pml_outside_matches_unified(shape, pml_alpha, smooth_p0, amp):
         np.testing.assert_array_equal(legacy[key], unified[key], err_msg=key)
 
 
-@pytest.mark.parametrize("sensor", [None, kSensor()], ids=["no_sensor", "no_mask"])
+@pytest.mark.parametrize("sensor", [None, kSensor(), kSensor(mask=True)], ids=["no_sensor", "no_mask", "scalar_mask"])
 def test_pml_outside_without_mask_records_user_grid(grid_2d, sensor):
     args = (grid_2d, kWaveMedium(sound_speed=1500), _p0_source((64, 64)))
     full = kSensor(mask=np.ones((64, 64), dtype=bool))
