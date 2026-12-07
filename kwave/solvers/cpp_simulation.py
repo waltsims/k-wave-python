@@ -457,7 +457,8 @@ class CppSimulation:
             return resolved
 
         binary_name = "kspaceFirstOrder-CUDA" if device == "gpu" else "kspaceFirstOrder-OMP"
-        resolved = kwave.BINARY_PATH / binary_name
+        suffix = ".exe" if kwave.PLATFORM == "windows" else ""
+        resolved = kwave.BINARY_PATH / (binary_name + suffix)
         if not resolved.exists():
             if kwave.PLATFORM == "darwin" and device == "gpu":
                 raise ValueError("GPU simulations are not supported on macOS. Use device='cpu'.")

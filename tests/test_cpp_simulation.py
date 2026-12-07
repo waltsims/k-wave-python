@@ -68,6 +68,13 @@ class TestResolveBinaryPath:
             resolved = CppSimulation._resolve_binary_path("gpu")
         assert resolved.name == "kspaceFirstOrder-CUDA"
 
+    @pytest.mark.parametrize("device,name", [("cpu", "OMP"), ("gpu", "CUDA")])
+    def test_windows_default_binary_uses_exe(self, tmp_path, device, name):
+        binary = tmp_path / f"kspaceFirstOrder-{name}.exe"
+        binary.write_bytes(b"")
+        with patch("kwave.BINARY_PATH", tmp_path), patch("kwave.PLATFORM", "windows"):
+            assert CppSimulation._resolve_binary_path(device) == binary
+
     def test_default_missing_omp_raises_file_not_found(self, tmp_path):
         with patch("kwave.BINARY_PATH", tmp_path), patch("kwave.PLATFORM", "linux"):
             with pytest.raises(FileNotFoundError, match="pip install k-wave-data"):
