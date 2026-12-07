@@ -14,12 +14,10 @@ import tempfile
 import warnings
 from pathlib import Path
 
+import h5py
 import numpy as np
 
-from kwave.kgrid import kWaveGrid
-from kwave.kmedium import kWaveMedium
-from kwave.ksensor import kSensor
-from kwave.ksource import kSource
+import kwave
 from kwave.utils.cuda import get_min_compute_capability, user_warning_stacklevel
 from kwave.utils.io import write_attributes, write_matrix
 
@@ -84,8 +82,6 @@ class CppSimulation:
         return input_file, output_file
 
     def run(self, *, device="cpu", num_threads=None, device_num=None, quiet=False, debug=False, data_path=None, binary_path=None):
-        import warnings
-
         cleanup = data_path is None
         input_file, output_file = self.prepare(data_path=data_path)
         data_dir = os.path.dirname(input_file)
@@ -460,8 +456,6 @@ class CppSimulation:
                 raise FileNotFoundError(f"Custom C++ binary not found at {resolved}.")
             return resolved
 
-        import kwave
-
         binary_name = "kspaceFirstOrder-CUDA" if device == "gpu" else "kspaceFirstOrder-OMP"
         resolved = kwave.BINARY_PATH / binary_name
         if not resolved.exists():
@@ -538,8 +532,6 @@ class CppSimulation:
         are kept, so one sensor point or one time step stays 2-D.  Everything
         else is squeezed.
         """
-        import h5py
-
         result = {}
         with h5py.File(output_file, "r") as f:
             for key in f.keys():

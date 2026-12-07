@@ -35,6 +35,8 @@ Always use `uv run` (not `uv run python`) for pytest, examples, and scripts.
 
 ## Code Style
 
+Follow [Coding style](docs/coding-style.rst) for function boundaries, imports, documentation, and tests.
+
 - Line length: 140 (configured in `pyproject.toml` under `[tool.ruff]`)
 - Pre-commit hooks: ruff (lint + format), codespell, nb-clean
 - Ruff ignores F821 (nested function refs) and F722 (jaxtyping annotations)
