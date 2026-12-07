@@ -1,0 +1,153 @@
+SYNOPSIS
+  kwpy plan CONFIG [--array-dir DIRECTORY]
+  kwpy run CONFIG --out DIRECTORY [--events FILE]
+
+DESCRIPTION
+  Plan validates a JSON configuration and resolves defaults without time stepping.
+  Run executes a configuration into a new directory; planning first is optional.
+  Use kwpy COMMAND --help for command options.
+
+CONFIGURATION EXAMPLE
+  {
+    "schema_version": 1,
+    "grid": {"N": [32, 32], "spacing": [0.0001, 0.0001], "Nt": 24, "dt": 1e-8},
+    "medium": {"sound_speed": 1500, "density": 1000},
+    "source": {"p0": {"path": "p0.npy"}},
+    "sensor": {"mask": {"path": "mask.npy"}, "record": ["p"]},
+    "options": {"backend": "python", "device": "cpu", "pml_size": 4, "smooth_p0": false}
+  }
+
+CONFIGURATION FIELDS
+  schema_version
+    Optional integer; currently 1.
+
+  grid (required)
+    N: 1-3 integer grid dimensions, each at least 3.
+    spacing: one positive grid spacing in metres per dimension.
+    Nt, dt: positive integer time-step count and positive step size in seconds.
+    Alternatively, use cfl (default 0.3) and optional t_end in seconds.
+    Do not combine Nt/dt with cfl/t_end.
+
+  medium (required)
+    sound_speed: required scalar or grid array, in m/s.
+    density: scalar or grid array in kg/m^3; defaults to 1000.
+    alpha_coeff: absorption coefficient, scalar or grid array, in dB/(MHz^y cm).
+    alpha_power: scalar exponent; required when alpha_coeff is supplied.
+    alpha_mode: no_absorption, no_dispersion, or stokes.
+    BonA: scalar or grid array for the nonlinearity parameter.
+
+  source (optional)
+    p0: initial pressure grid array, in Pa.
+    p, p_mask: pressure signal and binary source mask.
+    ux, uy, uz, u_mask: velocity signals in m/s and a binary source mask.
+    p_mode, u_mode: additive (default), additive-no-correction, or dirichlet.
+    Spatial arrays must match grid.N. Signals have shape (time,) or
+    (1 or number_of_source_points, time); rows follow C-flattened mask order.
+    Only velocity components within the grid dimensionality are accepted.
+
+  sensor (optional)
+    mask: binary grid array or Cartesian coordinates shaped (dimension, points).
+    Coordinates are in metres relative to the grid centre.
+    Omitting mask records every point of the original user grid.
+    record: field-name list; defaults to ["p"]. Supports p, u, u_staggered,
+    component fields such as ux, pressure/velocity _max, _min, _rms, _final,
+    and I or I_avg. Component shorthands are expanded during planning.
+    u (or ux/uy/uz) is shifted to the pressure grid. u_staggered records
+    raw staggered-grid velocity. MATLAB calls these u_non_staggered and u,
+    respectively. Python also accepts u_non_staggered as an alias for u.
+    Both retain the solver's half-step time offset.
+    record_start_index: first recorded step on either backend, 1-based; defaults to 1.
+
+  options (optional)
+    backend: python (default) or cpp. device: cpu (default) or gpu.
+    dtype: float32 or float64.
+    pml_size: nonnegative integer, per-axis list, or "auto".
+    pml_alpha: nonnegative number or per-axis list.
+    pml_inside, use_sg, use_kspace, smooth_p0: booleans.
+    num_threads: positive integer; device_num: nonnegative integer;
+    binary_path: executable path. These three options apply only to C++.
+    Omitted options use the unified solver's defaults.
+
+ARRAY FILES
+  Reference numerical data with {"path": "array.npy"}.
+  Paths are relative to the config file. Shape and dtype come from the file.
+  Only real, finite numeric .npy arrays are accepted; pickle is disabled.
+  Inline arrays are accepted and externalized during planning into
+  <config stem>.arrays/, or the directory supplied with --array-dir.
+  Identical inline arrays reuse content-named files, including concurrent plans.
+  An omitted sensor mask stays omitted; no default mask file is written.
+  Planning writes array files but does not execute the configured solver binary.
+  Saved configs contain runnable settings and paths. Validation warnings are
+  returned separately in the command response.
+
+JSON RESPONSES
+  Plan and run write one JSON document to stdout:
+    {"status": "ok", "step": "plan", "result": {}, "warnings": [], "errors": []}
+
+  status: ok, warning, or error.
+  step: the command name.
+  result: the runnable config for plan; the result manifest for run.
+  warnings: diagnostics containing code, message and, when available, field.
+  errors: diagnostics containing code and message; input errors also include
+    field, value, constraint and suggestion.
+
+  Help is plain text. Run sends JSONL progress events to stderr; --events FILE
+  sends them to a new file instead. Events are started, progress and completed.
+  Python reports time-step progress; C++ reports lifecycle events. CLI progress
+  is limited to ten updates per second, plus the first and last step.
+  The Python API callback receives every step.
+
+PYTHON API
+  from kwave.agent import plan, run
+  resolved = plan("config.json")
+  config_json = resolved.to_json()
+  notices = resolved.warnings
+  manifest = run(resolved, "run-001")
+
+  plan also accepts mappings, with relative paths based on the working directory.
+  For mappings, array_dir defaults to ./kwpy-arrays. to_dict() returns a copy.
+  run accepts a mapping, config path, or resolved plan.
+
+RUN FILES
+  resolved.json: runnable config with relative paths to copied inputs.
+  inputs/: copies of input arrays. Outputs are saved as .npy files.
+  manifest.json: config, output paths, axes, units, ordering and run diagnostics.
+  Both backends save pressure time series as (sensors, time), in C sensor order;
+  singleton sensor and time axes are retained.
+  Non-finite output fails the run after saving all available requested arrays.
+  Failed runs retain validation and solver warnings in the response and failure.json.
+  Backend failures include the binary's captured output in the response and
+  failure.json.
+  failure.json: failure details when execution fails after reserving the folder.
+  Existing output directories are never overwritten. Move the whole run folder
+  to preserve replay paths. Planned paths are absolute; resolved.json uses
+  paths relative to its run directory.
+
+EXAMPLES
+  kwpy plan config.json
+  kwpy plan config.json | jq '.result' > resolved.json
+  kwpy run resolved.json --out run-001
+  cat run-001/manifest.json
+  kwpy run run-001/resolved.json --out run-002
+
+EXIT STATUS
+  0  Success, warnings, or help
+  2  Invalid configuration or command usage
+  3  File I/O error
+  4  Backend unavailable, including a missing runtime (binary exit 127)
+  5  Simulation failure
+
+BACKENDS
+  Python supports 1D/2D/3D acoustic simulations; GPU requires working CuPy/CUDA.
+  C++ supports 2D/3D simulations with initial-pressure or time-varying pressure
+  and velocity sources, using binary sensor masks. It supports pressure time
+  series, pressure _max/_min/_rms/_final, u, u_staggered and u_final, including
+  component selections. Intensity, velocity aggregates and Python-only aliases
+  require the Python backend. C++ uses fixed precision and k-space correction.
+
+
+  The bundled Windows CPU binary v1.4.2 cannot record pressure-grid velocity
+  (u or ux/uy/uz): its interpolation FFTs silently produce zeros. Planning
+  rejects these fields. Use Python, u_staggered, or a corrected binary_path.
+  The upstream FFT execution branches omit the MSVC compiler:
+  https://github.com/waltsims/kspacefirstorder-unified/blob/v1.4.2/repos/kspaceFirstOrder-openmp-windows/MatrixClasses/FftwComplexMatrix.cpp#L667-L859
