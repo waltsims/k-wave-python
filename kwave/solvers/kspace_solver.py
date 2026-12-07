@@ -145,6 +145,7 @@ class Simulation:
         smooth_p0=True,
         pml_size=None,
         pml_alpha=None,
+        pml_inside=False,
         quiet=False,
         dtype=None,
     ):
@@ -158,6 +159,9 @@ class Simulation:
         self.quiet = quiet
         self._pml_size_override = pml_size
         self._pml_alpha_override = pml_alpha
+        # True: the PML is part of the caller's grid, so ``*_final`` fields are returned over the full grid.
+        # False: the caller padded the grid for the PML, so ``*_final`` fields are cropped to the interior.
+        self.pml_inside = pml_inside
         # Compute precision for state arrays. ``None`` defaults to float64 (matches
         # MATLAB k-Wave). Only float32 / float64 are validated by the solver.
         if dtype is None:
@@ -290,7 +294,8 @@ class Simulation:
             self.record.update(f"u{a}_staggered" for a in "xyz"[: self.ndim])
 
         # Expand shorthand velocity keys: u_max → ux_max, uy_max, uz_max
-        for suffix in ("_max", "_min", "_rms", "_final"):
+        # ("u_non_staggered" is MATLAB's name for what this solver records as "ux", "uy", "uz")
+        for suffix in ("_max", "_min", "_rms", "_final", "_non_staggered"):
             if f"u{suffix}" in self.record:
                 self.record.discard(f"u{suffix}")
                 self.record.update(f"u{a}{suffix}" for a in "xyz"[: self.ndim])
@@ -304,12 +309,25 @@ class Simulation:
                 self.record.discard("I_avg")
                 self.record.update(f"I{a}_avg" for a in "xyz"[: self.ndim])
 
+        # Reject fields the solver would otherwise silently drop (e.g. "u_split_field", "p_max_all")
+        axes = "xyz"[: self.ndim]
+        supported = {"p", "p_max", "p_min", "p_rms", "p_final"}
+        supported.update(f"u{a}{s}" for a in axes for s in ("", "_staggered", "_non_staggered", "_max", "_min", "_rms", "_final"))
+        supported.update(f"I{a}{s}" for a in axes for s in ("", "_avg"))
+        unsupported = sorted(str(k) for k in self.record - supported)
+        if unsupported:
+            shorthands = {"u", "u_staggered", "u_non_staggered", "u_max", "u_min", "u_rms", "u_final", "I", "I_avg"}
+            raise ValueError(
+                f"Unsupported sensor.record field(s) for the Python backend ({self.ndim}D): {unsupported}. "
+                f"Supported fields: {sorted(supported | shorthands)}"
+            )
+
         # Snapshot of what the user actually requested (after shorthand expansion)
         self._requested_record = set(self.record)
 
-        # Add internal dependencies: aggregates need base time-series, intensity needs p + u
+        # Add internal dependencies: aggregates and the non-staggered alias need base time-series, intensity needs p + u
         for key in list(self.record):
-            for suffix in ("_max", "_min", "_rms"):
+            for suffix in ("_max", "_min", "_rms", "_non_staggered"):
                 if key.endswith(suffix):
                     self.record.add(key[: -len(suffix)])
         if any(k.startswith("I") for k in self._requested_record):
@@ -386,7 +404,8 @@ class Simulation:
                 pml_alpha = float(self._pml_alpha_override[axis])
             else:
                 pml_alpha = float(getattr(self.kgrid, f"pml_alpha_{name}", 0))
-            self.pml_sizes.append(pml_size if pml_alpha != 0 else 0)
+            # Crop by the PML thickness even when pml_alpha == 0: callers pad the grid by pml_size regardless of absorption
+            self.pml_sizes.append(pml_size)
 
             if pml_size == 0 or pml_alpha == 0:
                 shape = [1] * self.ndim
@@ -604,24 +623,17 @@ class Simulation:
                 dtype=self._dtype,
             )
 
-        # --- Pressure source (per-axis spacing for non-isotropic grids) ---
+        # --- Pressure source ---
         p_mask = getattr(self.source, "p_mask", 0)
         p_signal = getattr(self.source, "p", 0)
         p_mode = getattr(self.source, "p_mode", None) or "additive"
         n_rho_splits = self.ndim  # pressure splits evenly across density components
         if _is_enabled(p_mask) and _is_enabled(p_signal):
             c0_src = source_scale(p_mask, self.c0)
-            if p_mode == "dirichlet":
-                scale = 1.0 / (n_rho_splits * c0_src**2)
-                op = build_op(p_mask, p_signal, p_mode, scale)
-                self._source_p_ops = [op] * self.ndim
-            else:
-                # Per-axis: rho_i += source.p * 2*dt / (n_rho_splits * c0 * d_i)
-                self._source_p_ops = []
-                for i in range(self.ndim):
-                    di = self.spacing[i]
-                    scale_i = 2 * self.dt / (n_rho_splits * c0_src * di)
-                    self._source_p_ops.append(build_op(p_mask, p_signal, p_mode, scale_i))
+            # kspaceFirstOrder_scaleSourceTerms: dx is used for every density split, also when dx != dy
+            dirichlet = p_mode == "dirichlet"
+            scale = 1.0 / (n_rho_splits * c0_src**2) if dirichlet else 2 * self.dt / (n_rho_splits * c0_src * self.spacing[0])
+            self._source_p_ops = [build_op(p_mask, p_signal, p_mode, scale)] * self.ndim
         else:
             self._source_p_ops = [_noop_source] * self.ndim
 
@@ -764,11 +776,15 @@ class Simulation:
         for k in list(self.sensor_data):
             result[k] = _to_cpu(self.sensor_data.pop(k))
         result.update(_compute_aggregates(result, self.ndim, self.record))
+        for a in "xyz"[: self.ndim]:
+            if f"u{a}_non_staggered" in self._requested_record:
+                result[f"u{a}_non_staggered"] = result[f"u{a}"]
         if "p" in result and any(f"u{a}" in result for a in "xyz"):
             if any(k.startswith("I") for k in self._requested_record):
                 result.update(acoustic_intensity(result))
-        # Final-state snapshots: interior grid (excluding PML) at last timestep
-        interior = tuple(slice(s, N - s if s else None) for s, N in zip(self.pml_sizes, self.grid_shape))
+        # Final-state snapshots at last timestep: full grid if the PML is inside the user grid, else interior (excluding PML)
+        pml_crop = (0,) * self.ndim if self.pml_inside else self.pml_sizes
+        interior = tuple(slice(s, N - s if s else None) for s, N in zip(pml_crop, self.grid_shape))
         if "p_final" in self._requested_record:
             result["p_final"] = _to_cpu(self.p[interior].copy())
         if any(f"u{a}_final" in self._requested_record for a in "xyz"):

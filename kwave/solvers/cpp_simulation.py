@@ -6,6 +6,7 @@ depending on kWaveSimulation or the legacy options classes.
 """
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -21,7 +22,6 @@ from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.utils.cuda import get_min_compute_capability, user_warning_stacklevel
 from kwave.utils.io import write_attributes, write_matrix
-from kwave.utils.matrix import num_dim2
 
 # Minimum CUDA compute capability supported by the bundled C++ binary.
 # CUDA Toolkit 13.0 removed Maxwell/Pascal/Volta (sm < 7.5).
@@ -30,9 +30,30 @@ _MIN_SUPPORTED_COMPUTE_CAPABILITY = (7, 5)
 # Source injection mode mapping (shared by pressure and velocity sources)
 _SOURCE_MODE_MAP = {"dirichlet": 0, "additive-no-correction": 1, "additive": 2}
 
+# sensor.record field (Python-backend naming: "u" is non-staggered) -> binary output flag
+_RECORD_FLAGS = {"p": "--p_raw", "u": "--u_non_staggered_raw", "u_staggered": "--u_raw", "u_final": "--u_final"}
+_RECORD_FLAGS |= {k: f"--{k}" for k in ("p_max", "p_min", "p_rms", "p_final", "p_max_all", "p_min_all")}
+# binary dataset -> Python-backend field name
+_RENAME = {f"u{a}{old}": f"u{a}{new}" for a in "xyz" for old, new in (("", "_staggered"), ("_non_staggered", ""))}
+
+
+def _record_flags(sensor, Nt):
+    record = getattr(sensor, "record", None) or ["p"]
+    record = [record] if isinstance(record, str) else record
+    if bad := [r for r in record if re.sub("^u[xyz]", "u", r) not in _RECORD_FLAGS]:
+        raise ValueError(f"sensor.record fields {bad} are not supported by backend='cpp'; use backend='python'.")
+    flags = sorted({_RECORD_FLAGS[re.sub("^u[xyz]", "u", r)] for r in record})
+    start = getattr(sensor, "record_start_index", None)
+    start = 1 if start is None else int(start)  # 1-based, as in the Python backend
+    if not 1 <= start <= Nt:
+        raise ValueError(f"sensor.record_start_index must be between 1 and Nt ({Nt}), got {start}")
+    return flags + ["-s", str(start)]
+
 
 class CppSimulation:
     """Serialize simulation to HDF5 and run the C++ k-Wave binary."""
+
+    flags = ()  # binary output flags; set from sensor.record in __init__
 
     def __init__(self, kgrid, medium, source, sensor, *, pml_size, pml_alpha, use_sg=True):
         self.kgrid = kgrid
@@ -43,6 +64,7 @@ class CppSimulation:
         self.pml_alpha = pml_alpha  # per-dimension tuple
         self.use_sg = use_sg
         self.ndim = kgrid.dim
+        self.flags = _record_flags(sensor, int(kgrid.Nt))
 
     def prepare(self, data_path=None):
         """Write HDF5 input file. Returns (input_file, output_file)."""
@@ -89,13 +111,20 @@ class CppSimulation:
                     warnings.warn(f"Could not clean up temp directory {data_dir!r}: {exc}", RuntimeWarning, stacklevel=2)
 
     _FULL_GRID_SUFFIXES = ("_final", "_max", "_min", "_rms", "_max_all", "_min_all", "_rms_all")
+    # Fields the C++ binary samples at the sensor points on every recorded time step.
+    _TIME_SERIES_FIELDS = ("p", *_RENAME, *_RENAME.values())
+    # Fields the C++ binary aggregates over time at the sensor points (one value per point).
+    _SENSOR_AGGREGATE_SUFFIXES = ("_max", "_min", "_rms")
 
     def _fix_output_order(self, result):
         """Convert C++ output from F-order to C-order.
 
         The C++ binary writes arrays in Fortran order.  HDF5/h5py reads them
         with reversed dimensions.  We fix full-grid fields via transpose and
-        reorder sensor time-series rows from F-indexed to C-indexed.
+        reorder sensor rows from F-indexed to C-indexed.
+
+        Expects the layout produced by :meth:`_parse_output`: time-series as
+        ``(n_sensor, Nt)`` and per-sensor aggregates as ``(n_sensor,)``.
         """
         ndim = self.ndim
         grid_shape = tuple(int(n) for n in self.kgrid.N)
@@ -108,7 +137,9 @@ class CppSimulation:
             if is_grid and val.ndim == ndim:
                 result[key] = val.transpose(tuple(range(ndim - 1, -1, -1)))
 
-        # 2. Reorder sensor time-series from F-indexed to C-indexed rows
+        # 2. Reorder sensor points (axis 0) from F-indexed to C-indexed.
+        #    Fields are selected by name, never by comparing array sizes:
+        #    n_sensor may be smaller than, equal to, or larger than Nt.
         if self.sensor is None or self.sensor.mask is None:
             mask = np.ones(grid_shape, dtype=bool)
         else:
@@ -124,12 +155,12 @@ class CppSimulation:
             for key, val in result.items():
                 if not isinstance(val, np.ndarray):
                     continue
-                is_grid = any(key.endswith(s) for s in self._FULL_GRID_SUFFIXES)
-                if is_grid:
-                    continue
-                if val.ndim == 2 and val.shape[0] == n_sensor:
-                    result[key] = val[perm]
-                elif val.ndim == 1 and val.shape[0] == n_sensor:
+                is_time_series = key in self._TIME_SERIES_FIELDS and val.ndim == 2
+                # ndim >= 2 here, so a 1-D "_max"/"_min"/"_rms" field is per-sensor, not full-grid
+                is_sensor_aggregate = key.endswith(self._SENSOR_AGGREGATE_SUFFIXES) and val.ndim == 1
+                if is_time_series or is_sensor_aggregate:
+                    if val.shape[0] != n_sensor:
+                        raise ValueError(f"C++ output {key!r} has {val.shape[0]} sensor points, expected {n_sensor} from the sensor mask.")
                     result[key] = val[perm]
 
         return result
@@ -274,24 +305,26 @@ class CppSimulation:
         if has_p0:
             write_matrix(filepath, np.asarray(source.p0, dtype=np.float32), "p0_source_input")
         if has_p:
-            p_data = np.asarray(source.p, dtype=np.float32)
-            write_matrix(filepath, p_data, "p_source_input")
             p_mask_arr = np.asarray(source.p_mask)
             if p_mask_arr.ndim == 2 and p_mask_arr.shape[0] == ndim:
                 raise ValueError(
                     "Cartesian source masks (p_mask) are not supported by the cpp backend. "
                     "Use a binary (grid-shaped) mask or switch to backend='python'."
                 )
-            p_mask_idx = np.where(p_mask_arr.flatten(order="F") != 0)[0] + 1
+            p_mask_idx = np.where(p_mask_arr.reshape(grid_shape).flatten(order="F") != 0)[0] + 1
+            p_mode = getattr(source, "p_mode", None) or "additive"
+            # The binary expects pre-scaled sources: pressure is converted to density
+            # (1/c0^2) and split across the ndim density components (1/ndim); mass
+            # sources are additionally scaled by 2*dt*c0/dx for the time step.
+            if p_mode == "dirichlet":
+                p_scale = 1.0 / (ndim * self._source_sound_speed(p_mask_idx) ** 2)
+            else:
+                p_scale = 2.0 * dt / (ndim * self._source_sound_speed(p_mask_idx) * dx)
+            p_data = self._scale_source_signal(source.p, p_scale, self._c_to_f_source_order(p_mask_arr, grid_shape))
+            write_matrix(filepath, p_data, "p_source_input")
             write_matrix(filepath, p_mask_idx.astype(np.uint64).reshape(-1, 1), "p_source_index")
-            p_mode = getattr(source, "p_mode", "additive")
             write_matrix(filepath, np.array(_SOURCE_MODE_MAP.get(p_mode, 2), dtype=np.uint64), "p_source_mode")
-            write_matrix(filepath, np.array(int(num_dim2(p_data) > 1), dtype=np.uint64), "p_source_many")
-
-        for vel, flag in [("ux", has_ux), ("uy", has_uy), ("uz", has_uz)]:
-            if flag:
-                vel_data = np.asarray(getattr(source, vel), dtype=np.float32)
-                write_matrix(filepath, vel_data, f"{vel}_source_input")
+            write_matrix(filepath, np.array(int(p_data.shape[0] > 1), dtype=np.uint64), "p_source_many")
 
         if has_ux or has_uy or has_uz:
             u_mask_arr = np.asarray(source.u_mask)
@@ -300,16 +333,71 @@ class CppSimulation:
                     "Cartesian source masks (u_mask) are not supported by the cpp backend. "
                     "Use a binary (grid-shaped) mask or switch to backend='python'."
                 )
-            u_mask_idx = np.where(u_mask_arr.flatten(order="F") != 0)[0] + 1
+            u_mask_idx = np.where(u_mask_arr.reshape(grid_shape).flatten(order="F") != 0)[0] + 1
+            u_mode = getattr(source, "u_mode", None) or "additive"
+            # The binary expects pre-scaled sources: force sources are scaled by
+            # 2*c0*dt/d_i (per-axis spacing); dirichlet sources are written as-is.
+            u_c0 = self._source_sound_speed(u_mask_idx)
+            u_order = self._c_to_f_source_order(u_mask_arr, grid_shape)
+            u_data = {}
+            for vel, flag, d_i in [("ux", has_ux, dx), ("uy", has_uy, dy), ("uz", has_uz, dz)]:
+                if flag:
+                    u_scale = 1.0 if u_mode == "dirichlet" else 2.0 * u_c0 * dt / d_i
+                    u_data[vel] = self._scale_source_signal(getattr(source, vel), u_scale, u_order)
+            # the binary has one u_source_many for all components, so they share a row count
+            n_rows = max(map(len, u_data.values()))
+            for vel, vel_data in u_data.items():
+                write_matrix(filepath, np.broadcast_to(vel_data, (n_rows, vel_data.shape[1])), f"{vel}_source_input")
             write_matrix(filepath, u_mask_idx.astype(np.uint64).reshape(-1, 1), "u_source_index")
-            u_mode = getattr(source, "u_mode", "additive")
             write_matrix(filepath, np.array(_SOURCE_MODE_MAP.get(u_mode, 2), dtype=np.uint64), "u_source_mode")
-            # validate_source() ensures all velocity components agree on single vs many
-            first_vel = next(getattr(source, v) for v in ["ux", "uy", "uz"] if getattr(source, v, None) is not None)
-            write_matrix(filepath, np.array(int(num_dim2(first_vel) > 1), dtype=np.uint64), "u_source_many")
+            write_matrix(filepath, np.array(int(n_rows > 1), dtype=np.uint64), "u_source_many")
 
         # File attributes
         write_attributes(filepath)
+
+    def _source_sound_speed(self, mask_idx):
+        """Sound speed at the source points (1-based F-order indices, as written to the file).
+
+        Returns a scalar when the sound speed is the same at every source point,
+        otherwise one value per source point.
+        """
+        c0 = np.asarray(self.medium.sound_speed, dtype=np.float64)
+        if c0.size == 1:
+            return float(c0.flat[0])
+        c0_src = c0.flatten(order="F")[np.asarray(mask_idx) - 1]
+        if c0_src.size and np.all(c0_src == c0_src[0]):
+            return float(c0_src[0])
+        return c0_src
+
+    @staticmethod
+    def _c_to_f_source_order(mask, grid_shape):
+        """Row permutation taking per-point source signals from C-order to F-order.
+
+        ``source.p`` / ``source.u*`` hold one row per source point in the C-order
+        (row-major) of the mask's nonzero points, as the Python backend applies
+        them.  The binary pairs row k with entry k of ``*_source_index``, which
+        is in F-order, so ``signal[perm]`` is what must be written.
+        """
+        points = np.argwhere(np.asarray(mask).reshape(grid_shape) != 0)
+        return np.lexsort(points.T)  # last axis is the primary key -> F-order
+
+    @staticmethod
+    def _scale_source_signal(signal, scale, order=None):
+        """Scale a time-varying source signal (n_series, Nt) to the units the binary expects.
+
+        ``scale`` is a scalar or one value per source point (in the F-order of
+        the source index).  With a per-point scale, a single time series shared
+        by all source points is expanded to one (individually scaled) series per
+        point.  ``order`` (see ``_c_to_f_source_order``) reorders one-row-per-point
+        signals to the F-order of the source index before scaling.
+        """
+        signal = np.atleast_2d(np.asarray(signal, dtype=np.float64))
+        signal = signal.reshape(-1, signal.shape[-1])
+        if order is not None and signal.shape[0] > 1 and signal.shape[0] == len(order):
+            signal = signal[order]
+        if np.ndim(scale) > 0:
+            scale = np.asarray(scale, dtype=np.float64)[:, None]
+        return (signal * scale).astype(np.float32)
 
     def _compute_staggered_density(self, rho0):
         """Compute staggered grid density by averaging neighbors.
@@ -321,8 +409,19 @@ class CppSimulation:
         interpolation internally, so this is only used as the initial estimate.
         For full physical accuracy with heterogeneous density, consider using
         spectral interpolation (FFT-based shift) instead.
+
+        On the last plane along each axis there is no neighbour at +1/2, so
+        rho0 is kept there (as in MATLAB k-Wave) instead of wrapping around to
+        the first plane.
         """
-        return [0.5 * (rho0 + np.roll(rho0, -1, axis=axis)) for axis in range(self.ndim)]
+        staggered = []
+        for axis in range(self.ndim):
+            rho0_sg = 0.5 * (rho0 + np.roll(rho0, -1, axis=axis))
+            last = [slice(None)] * rho0.ndim
+            last[axis] = -1
+            rho0_sg[tuple(last)] = rho0[tuple(last)]
+            staggered.append(rho0_sg)
+        return staggered
 
     def _get_absorbing_flag(self):
         """Determine absorption type: 0=lossless, 1=power-law, 2=stokes."""
@@ -406,7 +505,7 @@ class CppSimulation:
             self._warn_if_unsupported_gpu()
 
         # Build command-line options
-        options = ["-i", input_file, "-o", output_file]
+        options = ["-i", input_file, "-o", output_file, *self.flags]
         if num_threads is not None:
             options.extend(["-t", str(num_threads)])
         if device_num is not None:
@@ -427,9 +526,28 @@ class CppSimulation:
                 raise subprocess.CalledProcessError(e.returncode, e.cmd, e.stdout, e.stderr) from e
             raise
 
-    @staticmethod
-    def _parse_output(output_file):
-        """Parse HDF5 output file into result dict."""
-        from kwave.executor import Executor
+    @classmethod
+    def _parse_output(cls, output_file):
+        """Parse HDF5 output file into result dict.
 
-        return Executor.parse_executable_output(output_file)
+        Sensor fields are oriented from the known on-disk layout rather than
+        guessed from array sizes.  For an index sensor mask the C++ binary
+        writes (as seen by h5py) time-series as ``(1, Nt_recorded, n_sensor)``
+        and per-sensor aggregates as ``(1, 1, n_sensor)``; these are returned
+        as ``(n_sensor, Nt_recorded)`` and ``(n_sensor,)``.  Singleton axes
+        are kept, so one sensor point or one time step stays 2-D.  Everything
+        else is squeezed.
+        """
+        import h5py
+
+        result = {}
+        with h5py.File(output_file, "r") as f:
+            for key in f.keys():
+                data, name = f[f"/{key}"][:], _RENAME.get(key, key)
+                if data.ndim == 3 and data.shape[0] == 1 and key in cls._TIME_SERIES_FIELDS:
+                    result[name] = np.ascontiguousarray(data[0].T)
+                elif data.ndim == 3 and data.shape[:2] == (1, 1) and key.endswith(cls._SENSOR_AGGREGATE_SUFFIXES):
+                    result[name] = data.reshape(-1)
+                else:
+                    result[name] = data.squeeze()
+        return result
