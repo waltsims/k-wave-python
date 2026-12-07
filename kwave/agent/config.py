@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from kwave.agent.backends import validate_backend
+from kwave.agent.backends import validate_backend, validate_recording
 from kwave.errors import KWaveInputError, warning_record
 from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
@@ -370,6 +370,7 @@ def _prepare_sensor(raw_sensor, grid, base):
 
 
 def _validate_backend_configuration(options, grid, medium, source, sensor, cartesian):
+    validate_recording(options, sensor.record)
     if options["backend"] == "cpp":
         if grid.dim == 1 or cartesian:
             fail("sensor", "C++ requires 2D/3D binary sensor masks.", "UNSUPPORTED_FEATURE")
