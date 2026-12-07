@@ -232,3 +232,29 @@ def test_checkout_launcher_requires_its_environment(tmp_path):
     assert result.returncode == 3
     assert "uv sync" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("modified", [False, True])
+def test_concurrent_array_publication_preserves_existing_file(tmp_path, monkeypatch, modified):
+    def concurrent_rename(source, target):
+        if modified:
+            np.save(target, np.zeros((16, 16)))
+        else:
+            shutil.copyfile(source, target)
+        raise FileExistsError(target)
+
+    def replacement_denied(source, target):
+        raise PermissionError("Windows reader holds the destination open")
+
+    monkeypatch.setattr(os, "rename", concurrent_rename)
+    monkeypatch.setattr(os, "replace", replacement_denied)
+    config, _ = simulation_case()
+    config.pop("sensor")
+    if modified:
+        with pytest.raises(KWaveInputError, match="modified"):
+            plan(config, array_dir=tmp_path)
+    else:
+        document = plan(config, array_dir=tmp_path).to_dict()
+        np.testing.assert_array_equal(np.load(document["source"]["p0"]["path"]), config["source"]["p0"])
+    assert len(list(tmp_path.glob("*.npy"))) == 1
+    assert not list(tmp_path.glob("*.tmp"))
