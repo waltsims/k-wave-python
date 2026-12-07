@@ -36,3 +36,20 @@ def validate_backend(options) -> None:
             raise OSError(f"Executable unavailable: {binary}")
     except OSError as exc:
         raise KWaveInputError(str(exc), field="options.binary_path", code="BACKEND_UNAVAILABLE") from exc
+
+
+def validate_recording(options, record) -> None:
+    affected_binary = (
+        kwave.PLATFORM == "windows"
+        and kwave.BINARY_VERSION == "v1.4.2"
+        and options["backend"] == "cpp"
+        and options["device"] == "cpu"
+        and not options.get("binary_path")
+    )
+    if affected_binary and set(record) & {"u", "ux", "uy", "uz"}:
+        raise KWaveInputError(
+            "The bundled Windows CPU binary v1.4.2 returns zeros for pressure-grid velocity. "
+            "Use the Python backend, record u_staggered, or supply a corrected binary_path.",
+            field="sensor.record",
+            code="UNSUPPORTED_FEATURE",
+        )

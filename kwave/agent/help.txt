@@ -144,3 +144,10 @@ BACKENDS
   series, pressure _max/_min/_rms/_final, u, u_staggered and u_final, including
   component selections. Intensity, velocity aggregates and Python-only aliases
   require the Python backend. C++ uses fixed precision and k-space correction.
+
+
+  The bundled Windows CPU binary v1.4.2 cannot record pressure-grid velocity
+  (u or ux/uy/uz): its interpolation FFTs silently produce zeros. Planning
+  rejects these fields. Use Python, u_staggered, or a corrected binary_path.
+  The upstream FFT execution branches omit the MSVC compiler:
+  https://github.com/waltsims/kspacefirstorder-unified/blob/v1.4.2/repos/kspaceFirstOrder-openmp-windows/MatrixClasses/FftwComplexMatrix.cpp#L667-L859

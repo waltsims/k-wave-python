@@ -9,8 +9,10 @@ import warnings
 import numpy as np
 import pytest
 
+import kwave
 from kwave.agent import plan, run
 from kwave.agent.cli import main
+from kwave.errors import KWaveInputError
 
 
 def simulation_config(ndim=2, steps=40):
@@ -99,15 +101,22 @@ def test_cpp_time_varying_sources_match_python(tmp_path, cpp_available, ndim, ki
     compare_backends(cfg, tmp_path)
 
 
-def test_cpp_recording_fields_and_start_match_python(tmp_path, cpp_available):
+@pytest.mark.parametrize("velocity", ["u_staggered", "u"])
+def test_cpp_recording_fields_and_start_match_python(tmp_path, cpp_available, velocity):
     cfg = simulation_config()
-    cfg["sensor"].update(record=["p", "p_max", "p_min", "p_rms", "p_final", "u", "u_staggered", "u_final"], record_start_index=5)
+    cfg["sensor"].update(record=["p", "p_max", "p_min", "p_rms", "p_final", velocity, "u_final"], record_start_index=5)
+    if velocity == "u" and kwave.PLATFORM == "windows" and kwave.BINARY_VERSION == "v1.4.2":
+        cfg["options"]["backend"] = "cpp"
+        with pytest.raises(KWaveInputError, match="returns zeros") as error:
+            plan(cfg)
+        assert error.value.field == "sensor.record"
+        return
     manifests = compare_backends(cfg, tmp_path)
     assert manifests[1]["outputs"]["p"]["shape"] == [3, 36]
     assert manifests[1]["outputs"]["p_max"]["shape"] == [3]
     assert manifests[1]["outputs"]["p_final"]["shape"] == [16, 16]
-    assert manifests[1]["outputs"]["ux"]["spatial_grid"] == "pressure"
-    assert manifests[1]["outputs"]["ux_staggered"]["spatial_grid"] == "staggered"
+    name, spatial_grid = ("ux", "pressure") if velocity == "u" else ("ux_staggered", "staggered")
+    assert manifests[1]["outputs"][name]["spatial_grid"] == spatial_grid
 
 
 def test_python_non_staggered_alias_has_pressure_grid_metadata(tmp_path):
@@ -190,3 +199,28 @@ def test_planning_on_filesystem_without_hard_links(tmp_path, monkeypatch):
     first = plan(cfg, array_dir=tmp_path).to_dict()
     assert plan(cfg, array_dir=tmp_path).to_dict() == first
     assert len(list(tmp_path.iterdir())) == 2
+
+
+@pytest.mark.parametrize("record", ["u", "ux", "uy"])
+def test_windows_bundled_velocity_rejected_during_planning(tmp_path, monkeypatch, record):
+    monkeypatch.setattr(kwave, "PLATFORM", "windows")
+    monkeypatch.setattr(kwave, "BINARY_VERSION", "v1.4.2")
+    cfg = simulation_config()
+    cfg["options"]["backend"] = "cpp"
+    cfg["sensor"]["record"] = [record]
+    with pytest.raises(KWaveInputError, match="returns zeros") as error:
+        plan(cfg)
+    assert error.value.field == "sensor.record"
+    assert error.value.code == "UNSUPPORTED_FEATURE"
+
+
+def test_corrected_custom_windows_binary_allows_velocity(tmp_path, monkeypatch):
+    monkeypatch.setattr(kwave, "PLATFORM", "windows")
+    monkeypatch.setattr(kwave, "BINARY_VERSION", "v1.4.2")
+    binary = tmp_path / "corrected.exe"
+    binary.write_bytes(b"")
+    binary.chmod(0o700)
+    cfg = simulation_config()
+    cfg["options"].update(backend="cpp", binary_path=str(binary))
+    cfg["sensor"]["record"] = ["u"]
+    assert plan(cfg)
