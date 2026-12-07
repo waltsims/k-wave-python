@@ -188,7 +188,7 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 - cpp honours `sensor.record` and `record_start_index` (#809); 1D raises a clear error.
 - cpp staggered density no longer wraps around at the last grid plane (#808).
 - Python additive pressure sources use `dx` for every density split, as MATLAB and the binary do.
-- Python `*_final` fields cover the full grid with `pml_inside=True`, and are stripped with `pml_alpha=0`; 1D sensor aggregates are not PML-stripped (#826).
+- Python `*_final` fields cover the full grid with `pml_inside=True`, and are stripped with `pml_inside=False` even when `pml_alpha=0`; 1D sensor aggregates are not PML-stripped (#826).
 - Python accepts `u_non_staggered`; unsupported `sensor.record` fields raise instead of being dropped.
 
 **Legacy path and utilities:**
