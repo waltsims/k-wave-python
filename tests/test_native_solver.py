@@ -391,6 +391,8 @@ def test_velocity_record_fields(grid_2d, record):
     result = kspaceFirstOrder(*args, backend="python", quiet=True)
     for a in "xy":
         assert np.any(result[f"u{a}"]) and np.array_equal(result[f"u{a}_non_staggered"], result[f"u{a}"])
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_pml_inside_final_fields_cover_full_grid(grid_2d, legacy):
     from kwave.kspaceFirstOrder2D import kspaceFirstOrder2D
