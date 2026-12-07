@@ -224,3 +224,26 @@ def test_corrected_custom_windows_binary_allows_velocity(tmp_path, monkeypatch):
     cfg["options"].update(backend="cpp", binary_path=str(binary))
     cfg["sensor"]["record"] = ["u"]
     assert plan(cfg)
+
+
+@pytest.mark.parametrize("command", ["plan", "run"])
+@pytest.mark.parametrize("failure", ["missing_binary", "invalid_sensor"])
+def test_planning_failure_preserves_earlier_warnings(tmp_path, capsys, command, failure):
+    cfg = simulation_config()
+    cfg["grid"]["dt"] = 5e-7
+    if failure == "missing_binary":
+        cfg["options"].update(backend="cpp", binary_path=str(tmp_path / "missing"))
+        code, exit_code, warning = "BACKEND_UNAVAILABLE", 4, "HIGH_CFL"
+    else:
+        cfg["medium"].update(alpha_coeff=0.1, alpha_power=4)
+        cfg["sensor"]["record"] = ["unknown"]
+        code, exit_code, warning = "UNSUPPORTED_FEATURE", 2, "ALPHA_POWER_RANGE"
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(cfg))
+    args = [command, str(path)]
+    if command == "run":
+        args += ["--out", str(tmp_path / "run")]
+    assert main(args) == exit_code
+    response = json.loads(capsys.readouterr().out)
+    assert response["errors"][0]["code"] == code
+    assert warning in [item["code"] for item in response["warnings"]]
