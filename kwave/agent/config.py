@@ -87,11 +87,15 @@ def _save_array(value, directory, field):
             np.save(stream, value, allow_pickle=False)
         digest = _file_digest(temporary)
         target = directory / (digest + ".npy")
-        if target.exists():
-            if _file_digest(target) != digest:
-                fail(field, f"Existing array file was modified: {target}", "INVALID_ARRAY")
-        else:
-            os.replace(temporary, target)
+        if not target.exists():
+            try:
+                # Windows rename preserves a concurrent writer's file instead of
+                # replacing it while another planner may be reading it.
+                os.rename(temporary, target)
+            except FileExistsError:
+                pass
+        if _file_digest(target) != digest:
+            fail(field, f"Existing array file was modified: {target}", "INVALID_ARRAY")
         return {"path": str(target)}
     finally:
         if temporary is not None:
