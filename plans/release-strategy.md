@@ -188,13 +188,13 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 - cpp honours `sensor.record` and `record_start_index` (#809); 1D raises a clear error.
 - cpp staggered density no longer wraps around at the last grid plane (#808).
 - Python additive pressure sources use `dx` for every density split, as MATLAB and the binary do.
-- Python `*_final` fields cover the full grid with `pml_inside=True`; 1D sensor aggregates are not PML-stripped.
+- Python `*_final` fields cover the full grid with `pml_inside=True`, and are stripped with `pml_alpha=0`; 1D sensor aggregates are not PML-stripped (#826).
 - Python accepts `u_non_staggered`; unsupported `sensor.record` fields raise instead of being dropped.
 
 **Legacy path and utilities:**
 - Legacy Python bridge: scalar `pml_size`, `pml_inside=False` padding.
 - Legacy source scaling with per-voxel signals in heterogeneous media (#807).
-- `interp_cart_data` linear mode (#572, part), `make_multi_bowl` inputs (#469), zero-phase `filter_time_series` (#810), phased-array example axes (#522).
+- `interp_cart_data` linear mode (#572, part), `make_multi_bowl` inputs (#469), zero-phase `filter_time_series` (#810), `apply_filter` high-pass sign and band-pass shape, phased-array example axes (#522).
 
 **Infrastructure:** CI repaired (MATLAB reference collection, link check); Dependabot grouped and tracking GitHub Actions.
 
