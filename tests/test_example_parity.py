@@ -109,12 +109,6 @@ def _run_with_binary_sensor(setup_fn, ndim, record=None):
     )
 
 
-def _pml_crop(ndim):
-    """PML crop slices for p_final."""
-    pml = PML_SIZE[ndim]
-    return tuple(slice(pml, -pml) for _ in range(ndim))
-
-
 # ---------------------------------------------------------------------------
 # Example registry
 # ---------------------------------------------------------------------------
@@ -183,7 +177,6 @@ class TestStandardExamples:
         matlab_pf = ref["p_final"]
         if ndim == 1:
             matlab_pf = matlab_pf.ravel()
-        matlab_pf = matlab_pf[_pml_crop(ndim)]
         _assert_close(np.asarray(result["p_final"]), matlab_pf, "p_final", pf_thresh)
 
 
@@ -209,7 +202,7 @@ class TestIVPRecordingParticleVelocity:
 
     def test_p_final(self, scenario):
         result, ref, shape = scenario
-        _assert_close(np.asarray(result["p_final"]), ref["p_final"][_pml_crop(2)], "p_final")
+        _assert_close(np.asarray(result["p_final"]), ref["p_final"], "p_final")
 
     def test_ux(self, scenario):
         result, ref, shape = scenario
@@ -279,7 +272,7 @@ class TestNAOptimisingPerformance:
         result, ref = scenario
         _assert_close(
             np.asarray(result["p_final"]),
-            ref["p_final"][_pml_crop(2)],
+            ref["p_final"],
             "p_final",
         )
 
@@ -338,7 +331,6 @@ class TestNASourceSmoothing:
         results, ref = scenario
         py_pf = np.asarray(results[label]["p_final"])
         mat_pf = ref[f"p_final_{label}"]
-        mat_pf = mat_pf[_pml_crop(1)]
         _assert_close(py_pf, mat_pf, f"p_final_{label}", thresh=THRESH_TVSP)
 
 

@@ -59,18 +59,28 @@ def _expand_for_pml_outside(kgrid, medium, source, sensor, pml_size):
     # s_mask intentionally excluded — stress sources are not yet implemented (raises NotImplementedError)
     expanded_source = _expand_obj(source, ("p0", "p_mask", "u_mask"), pml_size, edge_val=0)
 
-    expanded_sensor = sensor
-    if sensor is not None and getattr(sensor, "mask", None) is not None:
-        if not _is_cartesian_mask(sensor.mask, kgrid.dim):
-            expanded_sensor = copy.copy(sensor)
-            expanded_sensor.mask = expand_matrix(np.asarray(sensor.mask), list(pml_size), 0)
+    user_shape = tuple(int(n) for n in kgrid.N)
+    if sensor is None:
+        expanded_sensor = kSensor(mask=expand_matrix(np.ones(user_shape, dtype=bool), list(pml_size), 0))
+    elif getattr(sensor, "mask", None) is None:
+        expanded_sensor = copy.copy(sensor)
+        expanded_sensor.mask = expand_matrix(np.ones(user_shape, dtype=bool), list(pml_size), 0)
+    elif not _is_cartesian_mask(sensor.mask, kgrid.dim):
+        mask_arr = np.asarray(sensor.mask)
+        if mask_arr.size == 1:
+            mask_arr = np.full(user_shape, bool(mask_arr.flat[0]), dtype=bool)
+        expanded_sensor = copy.copy(sensor)
+        expanded_sensor.mask = expand_matrix(mask_arr, list(pml_size), 0)
+    else:
+        expanded_sensor = sensor
 
     return expanded_kgrid, expanded_medium, expanded_source, expanded_sensor
 
 
-_FULL_GRID_SUFFIXES = ("_max", "_min", "_rms", "_max_all", "_min_all", "_rms_all")
-# Python solver pre-strips _final fields; C++ binary does not
-_FULL_GRID_SUFFIXES_CPP = ("_final",) + _FULL_GRID_SUFFIXES
+# Full-grid output fields (shape == grid_shape). Per-sensor aggregates
+# (_max, _min, _rms) have shape (n_sensor,) and already exclude the PML
+# because sensor.mask is zero-padded during _expand_for_pml_outside().
+_FULL_GRID_SUFFIXES = ("_final", "_max_all", "_min_all", "_rms_all")
 
 
 def _strip_pml(result, pml_size, ndim, suffixes=_FULL_GRID_SUFFIXES):
@@ -162,7 +172,7 @@ def kspaceFirstOrder(
             Scalar or per-dimension tuple.  Default ``2.0``.
         pml_inside: When ``False`` (default), the grid is automatically
             expanded by ``2 * pml_size`` so the PML sits outside the user
-            domain; full-grid output fields (``_final``, ``_max``, etc.)
+            domain; full-grid output fields (``_final``, ``_max_all``, etc.)
             are cropped back to the original size.  When ``True``, the PML
             occupies the outermost grid points of the user-supplied grid,
             which saves memory but means PML absorption will modify field
@@ -319,9 +329,7 @@ def kspaceFirstOrder(
     # --- Post-processing: strip PML from full-grid fields ---
 
     if not pml_inside:
-        # Python solver pre-strips _final fields; C++ binary does not
-        suffixes = _FULL_GRID_SUFFIXES_CPP if backend == "cpp" else _FULL_GRID_SUFFIXES
-        result = _strip_pml(result, pml_size, kgrid.dim, suffixes=suffixes)
+        result = _strip_pml(result, pml_size, kgrid.dim)
 
     return result
 

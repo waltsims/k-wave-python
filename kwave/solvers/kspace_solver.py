@@ -368,7 +368,7 @@ class Simulation:
         # TODO: reuse kwave/utils/pml.py:get_pml instead of reimplementing (needs xp= arg for CuPy)
         self.pml_list = []  # For pressure/density
         self.pml_sg_list = []  # For velocity (staggered grid)
-        self.pml_sizes = []  # PML thickness per axis (for interior slicing)
+        self.pml_sizes = []  # Effective PML thickness per axis (0 when pml_alpha == 0)
 
         from kwave.utils.pml import get_pml
 
@@ -767,14 +767,14 @@ class Simulation:
         if "p" in result and any(f"u{a}" in result for a in "xyz"):
             if any(k.startswith("I") for k in self._requested_record):
                 result.update(acoustic_intensity(result))
-        # Final-state snapshots: interior grid (excluding PML) at last timestep
-        interior = tuple(slice(s, N - s if s else None) for s, N in zip(self.pml_sizes, self.grid_shape))
+        # Final-state snapshots: full simulation grid at last timestep.
+        # Outside-PML cropping is performed by kspaceFirstOrder() when pml_inside=False.
         if "p_final" in self._requested_record:
-            result["p_final"] = _to_cpu(self.p[interior].copy())
+            result["p_final"] = _to_cpu(self.p.copy())
         if any(f"u{a}_final" in self._requested_record for a in "xyz"):
             for i, a in enumerate("xyz"[: self.ndim]):
                 if f"u{a}_final" in self._requested_record:
-                    result[f"u{a}_final"] = _to_cpu(self.u[i][interior].copy())
+                    result[f"u{a}_final"] = _to_cpu(self.u[i].copy())
         return {k: v for k, v in result.items() if k in self._requested_record}
 
     # Helper methods
