@@ -176,3 +176,34 @@ class TestPmlOutputCropping:
         for agg_key in ("p_max", "p_min", "p_rms", "ux_max"):
             assert stripped[agg_key].shape == (16,)
             np.testing.assert_array_equal(stripped[agg_key], np.arange(16))
+
+    @pytest.mark.parametrize("shape", [(16,), (16, 16)])
+    def test_outside_pml_missing_sensor_mask_excludes_pml(self, shape):
+        grid = kWaveGrid(list(shape), [1e-4] * len(shape))
+        grid.setTime(6, 1e-8)
+        medium = kWaveMedium(sound_speed=1500, density=1000)
+        source = kSource()
+        source.p0 = np.zeros(shape)
+        source.p0[tuple(n // 2 for n in shape)] = 1.0
+        n_user = int(np.prod(shape))
+
+        # kSensor(mask=None) with aggregates + final snapshot
+        sensor = kSensor(mask=None, record=["p", "p_max", "p_min", "p_rms", "p_final"])
+        res_mask_none = kspaceFirstOrder(
+            grid, medium, source, sensor, pml_size=2, pml_inside=False, smooth_p0=False, quiet=True, backend="python"
+        )
+        assert res_mask_none["p"].shape == (n_user, 6)
+        assert res_mask_none["p_max"].shape == (n_user,)
+        assert res_mask_none["p_min"].shape == (n_user,)
+        assert res_mask_none["p_rms"].shape == (n_user,)
+        assert res_mask_none["p_final"].shape == shape
+        np.testing.assert_allclose(res_mask_none["p_final"], res_mask_none["p"][:, -1].reshape(shape))
+        np.testing.assert_allclose(res_mask_none["p_max"], np.max(res_mask_none["p"], axis=-1))
+
+        # sensor=None (records entire user grid by default)
+        res_sensor_none = kspaceFirstOrder(
+            grid, medium, source, None, pml_size=2, pml_inside=False, smooth_p0=False, quiet=True, backend="python"
+        )
+        assert res_sensor_none["p"].shape == (n_user, 6)
+        assert res_sensor_none["p_final"].shape == shape
+        np.testing.assert_allclose(res_sensor_none["p_final"], res_sensor_none["p"][:, -1].reshape(shape))
