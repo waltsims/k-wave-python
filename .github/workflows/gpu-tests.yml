@@ -1,0 +1,63 @@
+name: GPU tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      gpu:
+        description: Modal GPU type
+        type: choice
+        required: true
+        default: T4
+        options:
+          - T4
+          - L4
+          - A100
+          - H100
+          - B200
+          - all-tiers
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  gpu-tests:
+    name: gpu-tests (${{ matrix.gpu }})
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'gpu-tests' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.gpu == 'all-tiers') && '["T4","L4","B200"]' || format('["{0}"]', inputs.gpu || 'T4')) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Modal
+        run: pip install modal
+
+      - name: Check Modal credentials
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          if [ -z "${MODAL_TOKEN_ID}" ] || [ -z "${MODAL_TOKEN_SECRET}" ]; then
+            echo "Missing Modal credentials."
+            echo "Set repository secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET from https://modal.com/settings/tokens."
+            echo "On the free Starter plan, set a \$0 spend limit at https://modal.com/settings/usage."
+            exit 1
+          fi
+
+      - name: Run GPU smoke tests
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: modal run ci/modal_gpu_test.py --gpu "${{ matrix.gpu }}"
