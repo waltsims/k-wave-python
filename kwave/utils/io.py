@@ -479,15 +479,10 @@ def assign_str_attr(attrs, attr_name, attr_val):
     attrs.create(attr_name, attr_val, None, dtype=f"<S{len(attr_val)}")
 
 
-def load_image(path, is_gray):
-    if is_gray:
-        img = np.array(Image.open(path).convert("L"))
-    else:
+def load_image(path, is_gray=True):
+    if not is_gray:
         raise NotImplementedError
-        # im = squeeze(double(im(:, :, 1)) + double(im(:, :, 2)) + double(im(:, :, 3)));
-    img = img.astype(float)
-
-    # scale pixel values from 0 -> 1
+    img = np.array(Image.open(path).convert("L"), dtype=float)
     img = img.max() - img
     img = img * (1 / img.max())
     return img
