@@ -46,7 +46,7 @@ jobs:
           smoke_venv="$(mktemp -d)/venv"
           uv venv --python 3.12 "$smoke_venv"
           uv pip install --python "$smoke_venv/bin/python" dist/*.whl
-          actual="$("$smoke_venv/bin/python" -c "import kwave; print(kwave.__version__)")"
+          actual="$("$smoke_venv/bin/python" -I -c "import kwave; print(kwave.__version__)")"
           echo "Imported kwave ${actual}"
           test "$actual" = "$expected"
 
