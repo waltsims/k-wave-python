@@ -388,9 +388,19 @@ def test_velocity_record_fields(grid_2d, record):
         with pytest.raises(ValueError, match=record[-1]):
             kspaceFirstOrder(*args, backend="python", quiet=True)
         return
-    result = kspaceFirstOrder(*args, backend="python", quiet=True)
+    with pytest.warns(DeprecationWarning, match="deprecated aliases") as caught:
+        result = kspaceFirstOrder(*args, backend="python", quiet=True)
+    assert sum("deprecated aliases" in str(w.message) for w in caught) == 1
     for a in "xy":
         assert np.any(result[f"u{a}"]) and np.array_equal(result[f"u{a}_non_staggered"], result[f"u{a}"])
+
+
+def test_u_non_staggered_aliases_deprecated_python(grid_2d):
+    """Component aliases emit one DeprecationWarning per run on backend='python'."""
+    sensor = kSensor(mask=np.ones((64, 64), dtype=bool), record=["ux_non_staggered", "uy_non_staggered"])
+    with pytest.warns(DeprecationWarning, match='use "u" / "ux" / "uy" / "uz"') as caught:
+        kspaceFirstOrder(grid_2d, kWaveMedium(sound_speed=1500), _p0_source((64, 64)), sensor, backend="python", quiet=True)
+    assert sum(issubclass(w.category, DeprecationWarning) for w in caught) == 1
 
 
 @pytest.mark.parametrize("legacy", [False, True])

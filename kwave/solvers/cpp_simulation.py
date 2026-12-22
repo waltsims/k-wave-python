@@ -30,16 +30,31 @@ _MIN_SUPPORTED_COMPUTE_CAPABILITY = (7, 5)
 # Source injection mode mapping (shared by pressure and velocity sources)
 _SOURCE_MODE_MAP = {"dirichlet": 0, "additive-no-correction": 1, "additive": 2}
 
-# sensor.record field (Python-backend naming: "u" is non-staggered) -> binary output flag
+# sensor.record field (Python-backend naming: "u" / "u_non_staggered" are non-staggered) -> binary output flag
 _RECORD_FLAGS = {"p": "--p_raw", "u": "--u_non_staggered_raw", "u_staggered": "--u_raw", "u_final": "--u_final"}
+_RECORD_FLAGS["u_non_staggered"] = "--u_non_staggered_raw"
 _RECORD_FLAGS |= {k: f"--{k}" for k in ("p_max", "p_min", "p_rms", "p_final", "p_max_all", "p_min_all")}
 # binary dataset -> Python-backend field name
 _RENAME = {f"u{a}{old}": f"u{a}{new}" for a in "xyz" for old, new in (("", "_staggered"), ("_non_staggered", ""))}
 
 
+_U_NON_STAGGERED_ALIASES = frozenset({"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"})
+
+
+def _warn_u_non_staggered_aliases(record):
+    if _U_NON_STAGGERED_ALIASES.intersection(record):
+        warnings.warn(
+            "sensor.record fields u_non_staggered / ux_non_staggered / uy_non_staggered / uz_non_staggered "
+            'are deprecated aliases; use "u" / "ux" / "uy" / "uz" instead (removed in v1.0.0).',
+            DeprecationWarning,
+            stacklevel=user_warning_stacklevel(),
+        )
+
+
 def _record_flags(sensor, Nt):
     record = getattr(sensor, "record", None) or ["p"]
     record = [record] if isinstance(record, str) else record
+    _warn_u_non_staggered_aliases(record)
     if bad := [r for r in record if re.sub("^u[xyz]", "u", r) not in _RECORD_FLAGS]:
         raise ValueError(f"sensor.record fields {bad} are not supported by backend='cpp'; use backend='python'.")
     flags = sorted({_RECORD_FLAGS[re.sub("^u[xyz]", "u", r)] for r in record})
@@ -102,7 +117,7 @@ class CppSimulation:
             )
             result = self._parse_output(output_file)
             result = self._fix_output_order(result)
-            return result
+            return self._alias_non_staggered(result)
         finally:
             if cleanup:
                 try:
@@ -163,6 +178,20 @@ class CppSimulation:
                         raise ValueError(f"C++ output {key!r} has {val.shape[0]} sensor points, expected {n_sensor} from the sensor mask.")
                     result[key] = val[perm]
 
+        return result
+
+    def _alias_non_staggered(self, result):
+        """Expose MATLAB/Python ``u*_non_staggered`` keys when those aliases were requested."""
+        record = getattr(self.sensor, "record", None) or []
+        record = {record} if isinstance(record, str) else set(record)
+        axes = "xyz"[: self.ndim]
+        wanted = {f"u{a}_non_staggered" for a in axes if "u_non_staggered" in record or f"u{a}_non_staggered" in record}
+        for key in wanted:
+            src = key[: -len("_non_staggered")]
+            if src in result:
+                result[key] = result[src]
+                if src not in record and "u" not in record:
+                    del result[src]
         return result
 
     # -- HDF5 serialization --

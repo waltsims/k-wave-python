@@ -2,6 +2,7 @@
 import stat
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -107,12 +108,20 @@ class TestResolveBinaryPath:
         (["p_max"], 1, ["--p_max", "-s", "1"]),
         (["p", "p_max", "p_min"], 5, ["--p_max", "--p_min", "--p_raw", "-s", "5"]),
         (["u", "ux_staggered", "uy_final"], 1, ["--u_final", "--u_non_staggered_raw", "--u_raw", "-s", "1"]),
+        (["u_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
+        (["ux_non_staggered", "uy_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
+        (["uz_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
     ],
 )
 def test_record_flags(record, start, flags, monkeypatch, tmp_path):
     """Issue #809: sensor.record / record_start_index become binary output flags."""
     sensor = SimpleNamespace(mask=None, record=record, record_start_index=start)
-    sim = CppSimulation(SimpleNamespace(dim=2, Nt=9), None, None, sensor, pml_size=(2, 2), pml_alpha=(2, 2))
+    aliases = {"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"}
+    ctx = pytest.warns(DeprecationWarning, match="deprecated aliases") if record and aliases.intersection(record) else nullcontext()
+    with ctx as caught:
+        sim = CppSimulation(SimpleNamespace(dim=2, Nt=9), None, None, sensor, pml_size=(2, 2), pml_alpha=(2, 2))
+    if record and aliases.intersection(record):
+        assert sum("deprecated aliases" in str(w.message) for w in caught) == 1
     (tmp_path / "binary").touch()  # _execute sets the exec bit, so it must be a file we own
     monkeypatch.setattr(CppSimulation, "_resolve_binary_path", staticmethod(lambda device, binary_path=None: tmp_path / "binary"))
     monkeypatch.setattr(subprocess, "run", lambda command, **kw: setattr(sim, "command", command))
@@ -179,3 +188,62 @@ def test_velocity_components_share_row_count(tmp_path):
     out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, kSensor(mask=mask), **kwargs)
     with h5py.File(out["input_file"]) as f:
         assert f["ux_source_input"].shape[-1] == f["uy_source_input"].shape[-1] == 2 and f["u_source_many"][()].item() == 1
+
+
+def _cpp_velocity_result(record, ndim, tmp_path):
+    """Parse a synthetic C++ HDF5 file that stores non-staggered velocity under the binary names."""
+    shape, Nt = (4, 5, 3)[:ndim], 6
+    kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
+    sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
+    sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
+    n_sensor = int(np.prod(shape))
+    axes = "xyz"[:ndim]
+    requested = {record} if isinstance(record, str) else set(record)
+    write_all = bool(requested & {"u", "u_non_staggered"})
+    with h5py.File(tmp_path / "out.h5", "w") as f:
+        for i, a in enumerate(axes):
+            if write_all or f"u{a}" in requested or f"u{a}_non_staggered" in requested:
+                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
+    return sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
+
+
+@pytest.mark.parametrize(
+    "record, ndim, expected",
+    [
+        (["u_non_staggered"], 2, ["ux_non_staggered", "uy_non_staggered"]),
+        (["ux_non_staggered"], 2, ["ux_non_staggered"]),
+        (["uy_non_staggered"], 2, ["uy_non_staggered"]),
+        (["u", "u_non_staggered"], 2, ["ux", "uy", "ux_non_staggered", "uy_non_staggered"]),
+        (["ux", "ux_non_staggered"], 2, ["ux", "ux_non_staggered"]),
+        (["u_non_staggered"], 3, ["ux_non_staggered", "uy_non_staggered", "uz_non_staggered"]),
+        (["uz_non_staggered"], 3, ["uz_non_staggered"]),
+        (["u"], 2, ["ux", "uy"]),
+    ],
+)
+def test_non_staggered_aliases_match_python_keys(record, ndim, expected, tmp_path):
+    """MATLAB/Python u*_non_staggered aliases return the same keys on backend='cpp'."""
+    aliases = {"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"}
+    ctx = pytest.warns(DeprecationWarning, match="deprecated aliases") if aliases.intersection(record) else nullcontext()
+    with ctx as caught:
+        result = _cpp_velocity_result(record, ndim, tmp_path)
+    if aliases.intersection(record):
+        assert sum("deprecated aliases" in str(w.message) for w in caught) == 1
+    assert sorted(result) == sorted(expected)
+    for i, a in enumerate("xyz"[:ndim]):
+        for key in (f"u{a}", f"u{a}_non_staggered"):
+            if key in result:
+                np.testing.assert_array_equal(result[key], i + 1)
+
+
+def test_u_non_staggered_aliases_deprecated_cpp(tmp_path):
+    """u_non_staggered aliases emit one DeprecationWarning per run on backend='cpp'."""
+    kgrid = kWaveGrid((8, 8), (1e-4, 1e-4))
+    kgrid.setTime(4, 1e-8)
+    source, mask = kSource(), np.ones((8, 8), dtype=bool)
+    source.p0 = np.zeros((8, 8))
+    source.p0[4, 4] = 1.0
+    sensor = kSensor(mask=mask, record=["u_non_staggered"])
+    kwargs = dict(backend="cpp", save_only=True, data_path=str(tmp_path), pml_inside=True, pml_size=2, quiet=True)
+    with pytest.warns(DeprecationWarning, match='use "u" / "ux" / "uy" / "uz"') as caught:
+        kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, sensor, **kwargs)
+    assert sum(issubclass(w.category, DeprecationWarning) for w in caught) == 1
