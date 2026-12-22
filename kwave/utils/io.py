@@ -482,7 +482,12 @@ def assign_str_attr(attrs, attr_name, attr_val):
 def load_image(path, is_gray=True):
     if not is_gray:
         raise NotImplementedError
-    img = np.array(Image.open(path).convert("L"), dtype=float)
+    im = Image.open(path)
+    pixels = np.asarray(im)
+    if pixels.dtype == np.uint16 and pixels.ndim == 2:
+        img = (pixels >> 8).astype(float)
+    else:
+        img = np.array(im.convert("L"), dtype=float)
     img = img.max() - img
     img = img * (1 / img.max())
     return img
