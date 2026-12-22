@@ -2,7 +2,7 @@ name: GPU tests
 
 on:
   push:
-    branches: [master, cursor/modal-gpu-ci-8ad1]
+    branches: [master]
   workflow_dispatch:
     inputs:
       gpu:
