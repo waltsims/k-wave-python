@@ -4,9 +4,9 @@ import socket
 from datetime import datetime
 from typing import Optional
 
-import cv2
 import h5py
 import numpy as np
+from PIL import Image
 
 import kwave
 
@@ -479,16 +479,15 @@ def assign_str_attr(attrs, attr_name, attr_val):
     attrs.create(attr_name, attr_val, None, dtype=f"<S{len(attr_val)}")
 
 
-def load_image(path, is_gray):
-    if is_gray:
-        img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-    else:
-        img = cv2.imread(path, cv2.IMREAD_COLOR)
+def load_image(path, is_gray=True):
+    if not is_gray:
         raise NotImplementedError
-        # im = squeeze(double(im(:, :, 1)) + double(im(:, :, 2)) + double(im(:, :, 3)));
-    img = img.astype(float)
-
-    # scale pixel values from 0 -> 1
+    im = Image.open(path)
+    pixels = np.asarray(im)
+    if pixels.dtype == np.uint16 and pixels.ndim == 2:
+        img = (pixels >> 8).astype(float)
+    else:
+        img = np.array(im.convert("L"), dtype=float)
     img = img.max() - img
     img = img * (1 / img.max())
     return img
