@@ -10,6 +10,8 @@ Setup:
 Usage:
   modal run ci/modal_gpu_test.py
   modal run ci/modal_gpu_test.py --gpu b200
+
+CI runs this on pushes to master and on manual workflow_dispatch.
 """
 
 from pathlib import Path
