@@ -4,10 +4,13 @@ Supports 1D, 2D, and 3D k-space pseudospectral wave propagation.
 
 Design: Simulation class with setup/step separation for debuggability.
 """
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
 from tqdm import tqdm
+
+from kwave.utils.cuda import user_warning_stacklevel
 
 try:
     import cupy as cp
@@ -43,6 +46,19 @@ def _array_sum(arrays):
     for a in arrays[1:]:
         out = out + a
     return out
+
+
+_U_NON_STAGGERED_ALIASES = frozenset({"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"})
+
+
+def _warn_u_non_staggered_aliases(record):
+    if _U_NON_STAGGERED_ALIASES.intersection(record):
+        warnings.warn(
+            "sensor.record fields u_non_staggered / ux_non_staggered / uy_non_staggered / uz_non_staggered "
+            'are deprecated aliases; use "u" / "ux" / "uy" / "uz" instead (removed in v1.0.0).',
+            DeprecationWarning,
+            stacklevel=user_warning_stacklevel(),
+        )
 
 
 def _expand_to_grid(val, grid_shape, xp, name="parameter", dtype=float):
@@ -285,6 +301,7 @@ class Simulation:
         record = getattr(self.sensor, "record", None) or ("p", "p_final")
         if isinstance(record, str):
             record = (record,)
+        _warn_u_non_staggered_aliases(record)
         self.record = set(record)
         if "u" in self.record:
             self.record.discard("u")
