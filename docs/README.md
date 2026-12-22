@@ -57,7 +57,7 @@ pip install k-wave-python
 
 ### Older GPUs (Maxwell, Pascal, Volta)
 
-The `backend="cpp"` binaries shipped in v0.6.3+ require compute capability 7.5 (Turing) or newer. CUDA Toolkit 13.0 removed offline-compilation support for older architectures, so the following hardware is not covered by the bundled binaries:
+The `backend="cpp"` binaries shipped in v0.7.0 (and the superseded `v0.6.3rc1`) require compute capability 7.5 (Turing) or newer. CUDA Toolkit 13.0 removed offline-compilation support for older architectures, so the following hardware is not covered by the bundled binaries:
 
 - **Maxwell** (GTX 9xx, Titan X Maxwell, Tesla M-series, Jetson Nano)
 - **Pascal** (GTX 10xx, P100, P40, Titan X(p)/Xp, Jetson TX2)

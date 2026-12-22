@@ -12,13 +12,16 @@ This release strategy brings the unified solver architecture to fruition.
 | **0.6.0** | Python Solver + Unified API + Deprecation | Python solver, `kspaceFirstOrder()` kwargs, Future warnings |
 | **0.6.1** | C-order + Examples + Docs | C-order migration, 29 examples ported, 47 parity tests, docs cleanup |
 | **0.6.2** | Binary refresh (sm_120 / Blackwell) | Bump URL pins to upstream v1.4.0 binaries with NVIDIA Blackwell support; closes #656, #622 |
-| **0.6.3** | Bug fixes + Windows binary pin flips | Backend-parity fixes from reported issues; unified v1.4.2 binaries on all platforms |
-| **0.6.4** | Tier 2 Features + Examples | Time-reversal, rect sensors, sound_speed_ref, port Tier 2 examples |
-| **0.6.5** | Axisymmetric Support | Axisymmetric solver in new API, port AS examples |
-| **0.6.6** | Broader Darwin coverage | Universal2 (arm64 + x86_64) OpenMP binary; restores Intel Mac support |
-| **0.7.0** | CLI (`kwp`) | Command-line interface for running simulations |
+| **0.6.3rc1** | Unified v1.4.2 binaries (superseded) | Pre-release that first shipped the unified v1.4.2 binaries; superseded by **0.7.0** |
+| **0.7.0** | Unified binaries + parity fixes | Promoted from 0.6.3; unified v1.4.2 binaries, Blackwell (`sm_120`) GPU support, C++/Python backend parity and bug fixes |
+| **0.8.0** | Agentic workflows + unified CLI | Farid's agentic simulation workflows (PR #825) and a unified CLI |
+| **0.9.0** | Tier 2 Features + Examples | Time-reversal, rect sensors, sound_speed_ref, port Tier 2 examples, GPU/CuPy validation (was 0.6.4) |
+| **0.10.0** | Axisymmetric Support | Axisymmetric solver in new API, port AS examples (was 0.6.5) |
+| **0.11.0** | Broader Darwin coverage | Universal2 (arm64 + x86_64) OpenMP binary; restores Intel Mac support (was 0.6.6) |
 | **1.0.0** | Clean Release | Remove deprecated code. Simple, readable, fast. |
 | **2.0.0** | Performance & Scale | nanobind CUDA, MPI, Devito, multi-GPU |
+
+Patch versions (`0.7.1`, `0.8.1`, …) are reserved for actual bugfix/hotfix releases. Planned feature work ships as minor point releases (`0.x.0`).
 
 ---
 
@@ -127,7 +130,7 @@ warnings.warn(
 
 ---
 
-## v0.6.x Point Releases
+## Point Releases
 
 ### v0.6.1 — C-order + Examples + Docs (released 2026-03-29)
 
@@ -164,23 +167,23 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 
 - **Linux binaries** — `v1.4.1` rebuilt with static CUDA + cufft + FFTW + libstdc++ on ubuntu-22.04 (glibc 2.35 floor), restoring the plug-and-play property the legacy Makefile build had. Permanent regression guard added via `scripts/check-linux-binary-deps.sh` in the unified repo. Fixed in [kspacefirstorder-unified#15](https://github.com/waltsims/kspacefirstorder-unified/issues/15) and [#16](https://github.com/waltsims/kspacefirstorder-unified/pull/16).
 - **macOS OMP** — `v1.4.1` picks up the fast-math fix ([k-wave-omp-darwin#4](https://github.com/waltsims/k-wave-omp-darwin/pull/4)) that prevents NaNs in absorbing-media simulations on arm64. ABI refresh (`libhdf5.320.dylib`) preserved from v1.4.0; closes [#661](https://github.com/waltsims/k-wave-python/issues/661).
-- **Windows OMP + CUDA** — both pinned to **v1.3.0** for this release. v1.4.x windows builds switched compiler/OpenMP/FFT/CUDA-runtime stacks but neither bundles its runtime DLLs. v1.3.0 binaries are self-contained with the Intel-era DLL bundle (shipped via `WINDOWS_DLLS` with the OMP request and used by both `.exe` files since they share `kwave/bin/windows/`). OMP DLL bundling fix landed in [kspacefirstorder-unified#14](https://github.com/waltsims/kspacefirstorder-unified/issues/14) (awaiting production validation); CUDA bundling tracked in [kspacefirstorder-unified#17](https://github.com/waltsims/kspacefirstorder-unified/issues/17). Pin gets flipped in v0.6.3 once both windows flavors are validated end-to-end.
+- **Windows OMP + CUDA** — both pinned to **v1.3.0** for this release. v1.4.x windows builds switched compiler/OpenMP/FFT/CUDA-runtime stacks but neither bundles its runtime DLLs. v1.3.0 binaries are self-contained with the Intel-era DLL bundle (shipped via `WINDOWS_DLLS` with the OMP request and used by both `.exe` files since they share `kwave/bin/windows/`). OMP DLL bundling fix landed in [kspacefirstorder-unified#14](https://github.com/waltsims/kspacefirstorder-unified/issues/14) (awaiting production validation); CUDA bundling tracked in [kspacefirstorder-unified#17](https://github.com/waltsims/kspacefirstorder-unified/issues/17). Pin was flipped in `v0.6.3rc1` and ships in v0.7.0 once both windows flavors are validated end-to-end.
 - **Chmod fix** — independent fix for `download_binaries` not setting the exec bit on Linux/macOS, surfaced during v0.6.2 validation on Colab ([#741](https://github.com/waltsims/k-wave-python/pull/741)).
-- **Intel Mac guard** — `kwave/__init__.py` now emits a `RuntimeWarning` and skips the darwin OMP download on `darwin` x86_64, since the v1.4.x darwin binary is arm64-only. Universal2 coverage remains tracked in v0.6.6.
+- **Intel Mac guard** — `kwave/__init__.py` now emits a `RuntimeWarning` and skips the darwin OMP download on `darwin` x86_64, since the v1.4.x darwin binary is arm64-only. Universal2 coverage remains tracked in v0.11.0.
 
 **Closes:** [#622](https://github.com/waltsims/k-wave-python/issues/622), [#656](https://github.com/waltsims/k-wave-python/issues/656), [#661](https://github.com/waltsims/k-wave-python/issues/661), [#738](https://github.com/waltsims/k-wave-python/issues/738), [#740](https://github.com/waltsims/k-wave-python/issues/740).
 
-**Out of scope:** Darwin x86_64 (Intel Mac) coverage — v1.4.x OMP-darwin is arm64-only. Tracked in v0.6.6.
+**Out of scope:** Darwin x86_64 (Intel Mac) coverage — v1.4.x OMP-darwin is arm64-only. Tracked in v0.11.0.
 
 ---
 
-### v0.6.3 — Bug fixes + Windows binary pin flips
+### v0.7.0 — Unified v1.4.2 binaries + Blackwell + C++/Python parity
 
-**Goal:** Ship the binary work that was ready in `v0.6.3rc1` together with the bug fixes reported since v0.6.2. The Tier 2 features originally planned here moved to v0.6.4.
+**Goal:** Promote the work staged as v0.6.3. Ship the binary work that was ready in `v0.6.3rc1` together with the bug fixes reported since v0.6.2. v0.7.0 supersedes `v0.6.3rc1`. The Tier 2 features originally planned for 0.6.3/0.6.4 move to v0.9.0.
 
-**Binaries (in `v0.6.3rc1`):**
+**Binaries (first shipped in `v0.6.3rc1`):**
 - All platforms download from the unified `kspacefirstorder-unified` v1.4.2 release; the Windows OMP/CUDA pins and the five per-platform mirror repos are gone ([kspacefirstorder-unified#13](https://github.com/waltsims/kspacefirstorder-unified/issues/13)).
-- Runtime warning when the GPU compute capability is below 7.5.
+- CUDA binaries cover compute capability 7.5+ through every Blackwell (`sm_120`) variant, with a runtime warning on older GPUs.
 
 **Backend parity (`kspaceFirstOrder()`, `backend="cpp"` vs `backend="python"`):**
 - cpp sensor time series are `(n_sensor, Nt)` in C-order sensor order (#760, #806).
@@ -198,7 +201,11 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 
 **Infrastructure:** CI repaired (MATLAB reference collection, link check); Dependabot grouped and tracking GitHub Actions.
 
-### v0.6.4 — Tier 2 Features + Examples
+### v0.8.0 — Agentic simulation workflows + unified CLI
+
+**Goal:** Ship Farid's agentic simulation workflow work ([PR #825](https://github.com/waltsims/k-wave-python/pull/825)) together with a unified CLI for planning and running simulations from a configuration file.
+
+### v0.9.0 — Tier 2 Features + Examples
 
 **Goal:** Add solver features needed by Tier 2 examples and port those examples.
 
@@ -219,13 +226,13 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 - Remove unused MATLAB collector infrastructure if parity tests replace it
 - Audit `kWaveSimulation_helper/` — delete helpers superseded by `kspaceFirstOrder()`
 
-### v0.6.5 — Axisymmetric Support
+### v0.10.0 — Axisymmetric Support
 
 Axisymmetric = dimensionality reduction (3D→2D or 2D→1D). Not a separate solver — wrapper around `kspaceFirstOrder()` with radial symmetry terms added to the wave equation.
 
 ---
 
-### v0.6.6 — Broader Darwin coverage (Intel + Apple Silicon)
+### v0.11.0 — Broader Darwin coverage (Intel + Apple Silicon)
 
 **Goal:** Restore Intel Mac support for the OpenMP binary. The v1.4.0 release shipped a Mach-O `arm64`-only OMP binary (`kspaceFirstOrder-OMP` in `k-wave-omp-darwin` v1.4.0), which excludes every Intel Mac. Pre-2020 hardware is still the majority of macOS users in academic settings, and even on newer Apple Silicon machines x86_64 coverage is useful for Rosetta-only third-party stacks.
 
@@ -247,7 +254,7 @@ Axisymmetric = dimensionality reduction (3D→2D or 2D→1D). Not a separate sol
 
 Work on the upstream binary side that doesn't need its own k-wave-python release — it gets picked up by whatever version bump happens to be in flight.
 
-### Mirror consolidation (kspacefirstorder-unified#13) — done in v0.6.3
+### Mirror consolidation (kspacefirstorder-unified#13) — done in v0.6.3rc1 / v0.7.0
 
 The 5 per-platform mirror repos were collapsed into the unified repo with binary release v1.4.2; `URL_DICT` in `kwave/__init__.py` points at it.
 
@@ -290,28 +297,23 @@ By v1.0.0, the F→C migration from v0.6.1 should be complete. What remains:
 
 ---
 
-## Phase 3.5: v0.7.0 - CLI (`kwp`)
+## Phase 3.5: v0.8.0 - Agentic workflows + unified CLI
 
-**Goal:** Command-line tool for running k-wave simulations from the terminal.
+**Goal:** Command-line and agent-facing tools for planning and running k-wave simulations from a configuration, built on the v0.6 `kspaceFirstOrder()` API. This is Farid's agentic simulation workflow work in [PR #825](https://github.com/waltsims/k-wave-python/pull/825).
 
 ```bash
+# Validate inputs and resolve defaults without running the solver
+kwpy plan config.json
+
 # Run a simulation from a config file
-kwp run config.yaml
-
-# Run with GPU
-kwp run config.yaml --device gpu
-
-# Generate HDF5 input for C++ binary
-kwp prepare config.yaml --output sim_input.h5
+kwpy run config.json --out run-001
 ```
 
 **Features:**
-- `kwp` CLI built on the v0.6 `kspaceFirstOrder()` API
-- YAML/JSON config files for simulation parameters
+- Unified CLI (`kwpy`) plus `kwave.agent.plan()` / `kwave.agent.run()`
+- JSON config files for simulation parameters
 - Supports both `python` and `cpp` backends
-- `kwp run` — run simulation, save results
-- `kwp prepare` — generate HDF5 input for offline C++ execution
-- Installable as `pip install k-wave-python[cli]` (adds `click` dependency)
+- Structured JSON responses, run directories, and replayable resolved configs
 
 ---
 
@@ -361,11 +363,11 @@ result = kspaceFirstOrder(kgrid, medium, source, sensor,
 - Weekly example runner (`run-examples.yml`)
 - `matlab_parity` marker for selective runs
 
-**v0.6.4 (Tier 2 features):**
+**v0.9.0 (Tier 2 features):**
 - Parity tests for time-reversal, rect sensors, etc.
 - CuPy GPU validation
 
-**v0.6.5 (axisymmetric):**
+**v0.10.0 (axisymmetric):**
 - MATLAB reference tests for `at_circular_piston_AS`, `at_focused_bowl_AS`
 
 ---
@@ -376,10 +378,13 @@ result = kspaceFirstOrder(kgrid, medium, source, sensor,
 2. ~~v0.6.0~~ ✅ Python solver + unified API + deprecations
 3. ~~v0.6.1~~ ✅ C-order + examples + docs cleanup
 4. ~~v0.6.2~~ ✅ Binary refresh (sm_120 / Blackwell)
-5. **Next:** v0.6.3 — Bug fixes + Windows binary pin flips
-6. **Then:** v0.6.4 — Tier 2 features + examples
-7. **Then:** v0.6.5 — Axisymmetric support
-8. **Then:** v0.6.6 — Broader Darwin coverage (universal2 OMP)
-9. **Then:** v0.7.0 — CLI (`kwp`)
-10. **Then:** v1.0.0 — Clean release (delete deprecated code)
-11. **Post-1.0:** Performance & scale based on profiling
+5. ~~v0.6.3rc1~~ superseded by v0.7.0
+6. **Next:** v0.7.0 — Unified v1.4.2 binaries + Blackwell + C++/Python parity fixes
+7. **Then:** v0.8.0 — Agentic simulation workflows (PR #825) + unified CLI
+8. **Then:** v0.9.0 — Tier 2 features + examples + GPU/CuPy validation
+9. **Then:** v0.10.0 — Axisymmetric support
+10. **Then:** v0.11.0 — Broader Darwin coverage (universal2 OMP)
+11. **Then:** v1.0.0 — Clean release (delete deprecated code)
+12. **Post-1.0:** Performance & scale based on profiling
+
+Patch versions (`0.7.1`, `0.8.1`, …) stay reserved for bugfix/hotfix releases.
