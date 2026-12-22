@@ -59,6 +59,7 @@ docs = [ "sphinx<9",
     "sphinx-toolbox==4.4.0",
     "furo==2025.12.19"]
 dev = ["pre-commit==4.6.2"]
+gpu = ["cupy-cuda12x[ctk]"]
 
 [tool.hatch.version]
 path = "kwave/__init__.py"
