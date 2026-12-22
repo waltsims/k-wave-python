@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parent.parent
 image = (
     modal.Image.from_registry("nvidia/cuda:12.8.2-runtime-ubuntu22.04", add_python="3.12")
     .entrypoint([])
-    .apt_install("libhdf5-103-1", "libhdf5-hl-100")
+    .apt_install("libhdf5-103-1", "libhdf5-hl-100", "libgomp1")
     .pip_install("numpy>=2.0,<2.3", "cupy-cuda12x")
     .add_local_dir(str(REPO), remote_path="/root/k-wave-python", copy=True, ignore=[".git", ".venv", "**/__pycache__", "kwave/bin"])
     .workdir("/root/k-wave-python")
