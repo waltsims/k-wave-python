@@ -2,7 +2,7 @@ name: GPU tests
 
 on:
   push:
-    branches: [master]
+    branches: [master, cursor/modal-gpu-ci-8ad1]
   workflow_dispatch:
     inputs:
       gpu:
@@ -31,9 +31,9 @@ jobs:
       matrix:
         gpu: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.gpu == 'all-tiers') && '["T4","L4","B200"]' || format('["{0}"]', inputs.gpu || 'T4')) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
