@@ -484,7 +484,7 @@ def load_image(path, is_gray=True):
         raise NotImplementedError
     im = Image.open(path)
     pixels = np.asarray(im)
-    if pixels.dtype == np.uint16 and pixels.ndim == 2:
+    if np.issubdtype(pixels.dtype, np.uint16) and pixels.ndim == 2:
         img = (pixels >> 8).astype(float)
     else:
         img = np.array(im.convert("L"), dtype=float)
