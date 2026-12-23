@@ -1,0 +1,92 @@
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish_testpypi:
+        description: Publish the built distributions to TestPyPI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Check tag matches package version
+        if: github.event_name == 'release'
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          package_version="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kwave/__init__.py)"
+          if [ "$tag_version" != "$package_version" ]; then
+            echo "Tag version ${tag_version} does not match kwave.__version__ ${package_version}"
+            exit 1
+          fi
+          echo "Tag ${GITHUB_REF_NAME} matches kwave.__version__ ${package_version}"
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Smoke-test wheel
+        run: |
+          expected="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' kwave/__init__.py)"
+          smoke_venv="$(mktemp -d)/venv"
+          uv venv --python 3.12 "$smoke_venv"
+          uv pip install --python "$smoke_venv/bin/python" dist/*.whl
+          actual="$("$smoke_venv/bin/python" -I -c "import kwave; print(kwave.__version__)")"
+          echo "Imported kwave ${actual}"
+          test "$actual" = "$expected"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-dists
+          path: dist/
+
+  publish-pypi:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/k-Wave-python
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-dists
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-testpypi:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_testpypi
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/k-Wave-python
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-dists
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/

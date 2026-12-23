@@ -2,11 +2,20 @@
 import stat
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import h5py
+import numpy as np
 import pytest
 
+from kwave.kgrid import kWaveGrid
+from kwave.kmedium import kWaveMedium
+from kwave.ksensor import kSensor
+from kwave.ksource import kSource
+from kwave.kspaceFirstOrder import kspaceFirstOrder
 from kwave.solvers.cpp_simulation import CppSimulation
 
 
@@ -90,3 +99,151 @@ class TestResolveBinaryPath:
         sim._execute("input.h5", "output.h5", device="cpu", num_threads=None, device_num=None, quiet=False, debug=False)
 
         assert binary.stat().st_mode & stat.S_IEXEC
+
+
+@pytest.mark.parametrize(
+    "record, start, flags",
+    [
+        (None, 1, ["--p_raw", "-s", "1"]),
+        (["p_max"], 1, ["--p_max", "-s", "1"]),
+        (["p", "p_max", "p_min"], 5, ["--p_max", "--p_min", "--p_raw", "-s", "5"]),
+        (["u", "ux_staggered", "uy_final"], 1, ["--u_final", "--u_non_staggered_raw", "--u_raw", "-s", "1"]),
+        (["u_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
+        (["ux_non_staggered", "uy_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
+        (["uz_non_staggered"], 1, ["--u_non_staggered_raw", "-s", "1"]),
+    ],
+)
+def test_record_flags(record, start, flags, monkeypatch, tmp_path):
+    """Issue #809: sensor.record / record_start_index become binary output flags."""
+    sensor = SimpleNamespace(mask=None, record=record, record_start_index=start)
+    aliases = {"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"}
+    ctx = pytest.warns(DeprecationWarning, match="deprecated aliases") if record and aliases.intersection(record) else nullcontext()
+    with ctx as caught:
+        sim = CppSimulation(SimpleNamespace(dim=2, Nt=9), None, None, sensor, pml_size=(2, 2), pml_alpha=(2, 2))
+    if record and aliases.intersection(record):
+        assert sum("deprecated aliases" in str(w.message) for w in caught) == 1
+    (tmp_path / "binary").touch()  # _execute sets the exec bit, so it must be a file we own
+    monkeypatch.setattr(CppSimulation, "_resolve_binary_path", staticmethod(lambda device, binary_path=None: tmp_path / "binary"))
+    monkeypatch.setattr(subprocess, "run", lambda command, **kw: setattr(sim, "command", command))
+    sim._execute("in.h5", "out.h5", device="cpu", num_threads=None, device_num=None, quiet=False, debug=False)
+    assert sim.command[5:] == flags
+
+
+@pytest.mark.parametrize("sensor, match", [(dict(record=["p", f]), f"{f}.*backend='python'") for f in ("u_max", "ux_rms", "I", "I_avg", "u_max_all")] + [(dict(record_start_index=s), "record_start_index") for s in (0, 10)])  # fmt: skip
+def test_unsupported_record_raises(sensor, match):
+    with pytest.raises(ValueError, match=match):
+        CppSimulation(SimpleNamespace(dim=2, Nt=9), None, None, SimpleNamespace(**sensor), pml_size=(2, 2), pml_alpha=(2, 2))
+
+
+@pytest.mark.parametrize("sig", [np.arange(1.0, 6.0), np.ones(1)])  # incl. a one-sample signal, expanded to (n_points, 1)
+@pytest.mark.parametrize("field, mode", [(f, m) for f in ("p", "ux", "uy") for m in ("additive", "dirichlet")])
+def test_source_scaled_for_binary(field, mode, sig, tmp_path):
+    # The binary expects pre-scaled sources (kspaceFirstOrder_scaleSourceTerms), with c0 taken per source point (#785).
+    N, (dx, dy), dt = (16, 12), (1e-4, 1.5e-4), 1e-8
+    kgrid = kWaveGrid(N, (dx, dy))
+    kgrid.setTime(sig.size, dt)
+    c0, mask = np.full(N, 1500.0), np.zeros(N, bool)
+    c0[:, 6:], mask[4, [3, 9]] = 1800.0, True  # one source point on each side of the interface
+    source = kSource()
+    setattr(source, f"{field[0]}_mask", mask)
+    setattr(source, f"{field[0]}_mode", mode)
+    setattr(source, field, sig[None])
+    c = np.array([[1500.0], [1800.0]])
+    additive = {"p": 2 * dt / (2 * c * dx), "ux": 2 * c * dt / dx, "uy": 2 * c * dt / dy}
+    scale = additive[field] if mode == "additive" else 1 / (2 * c**2) if field == "p" else 1
+    kwargs = dict(backend="cpp", save_only=True, data_path=str(tmp_path), pml_inside=True, pml_size=2)
+    out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=c0), source, kSensor(mask=mask), **kwargs)
+    with h5py.File(out["input_file"]) as f:
+        np.testing.assert_allclose(np.squeeze(f[f"{field}_source_input"]).T, np.squeeze(sig * scale), rtol=1e-6)
+        assert f[f"{field[0]}_source_many"][()].item() == (np.size(scale) > 1)  # one row per point once expanded
+
+
+@pytest.mark.parametrize("flat", [False, True])  # a C-ravelled mask is the same mask
+@pytest.mark.parametrize("field", ["p", "ux"])
+def test_source_rows_follow_written_index(field, flat, tmp_path):
+    # One row per source point is given in C-order of the mask; the binary pairs row k with entry k of the F-order index.
+    N = (8, 8)
+    kgrid = kWaveGrid(N, (1e-4, 1e-4))
+    kgrid.setTime(4, 1e-8)
+    mask = np.zeros(N, bool)
+    mask[[2, 4], [5, 3]] = True  # C-order: (2,5), (4,3); F-order: (4,3), (2,5)
+    source = kSource()
+    setattr(source, f"{field[0]}_mask", mask.ravel() if flat else mask)
+    setattr(source, field, np.flatnonzero(mask)[:, None] * np.ones(4))  # each row holds its point's C linear index
+    kwargs = dict(backend="cpp", save_only=True, data_path=str(tmp_path), pml_inside=True, pml_size=2)
+    out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, kSensor(mask=mask), **kwargs)
+    with h5py.File(out["input_file"]) as f:
+        idx, rows = np.ravel(f[f"{field[0]}_source_index"]) - 1, np.squeeze(f[f"{field}_source_input"]).T[:, 0]
+    expected = np.ravel_multi_index(np.unravel_index(idx, N, order="F"), N)
+    np.testing.assert_allclose(rows / rows[0], expected / expected[0], rtol=1e-6)
+
+
+def test_velocity_components_share_row_count(tmp_path):
+    # The binary has a single u_source_many, so a shared series is expanded when another component is per-point.
+    kgrid = kWaveGrid((8, 8), (1e-4, 1e-4))
+    kgrid.setTime(4, 1e-8)
+    source, mask = kSource(), np.eye(8, dtype=bool) & (np.arange(8) < 2)
+    source.u_mask, source.ux, source.uy = mask, np.ones((1, 4)), np.ones((2, 1))
+    kwargs = dict(backend="cpp", save_only=True, data_path=str(tmp_path), pml_inside=True, pml_size=2)
+    out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, kSensor(mask=mask), **kwargs)
+    with h5py.File(out["input_file"]) as f:
+        assert f["ux_source_input"].shape[-1] == f["uy_source_input"].shape[-1] == 2 and f["u_source_many"][()].item() == 1
+
+
+def _cpp_velocity_result(record, ndim, tmp_path):
+    """Parse a synthetic C++ HDF5 file that stores non-staggered velocity under the binary names."""
+    shape, Nt = (4, 5, 3)[:ndim], 6
+    kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
+    sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
+    sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
+    n_sensor = int(np.prod(shape))
+    axes = "xyz"[:ndim]
+    requested = {record} if isinstance(record, str) else set(record)
+    write_all = bool(requested & {"u", "u_non_staggered"})
+    with h5py.File(tmp_path / "out.h5", "w") as f:
+        for i, a in enumerate(axes):
+            if write_all or f"u{a}" in requested or f"u{a}_non_staggered" in requested:
+                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
+    return sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
+
+
+@pytest.mark.parametrize(
+    "record, ndim, expected",
+    [
+        (["u_non_staggered"], 2, ["ux_non_staggered", "uy_non_staggered"]),
+        (["ux_non_staggered"], 2, ["ux_non_staggered"]),
+        (["uy_non_staggered"], 2, ["uy_non_staggered"]),
+        (["u", "u_non_staggered"], 2, ["ux", "uy", "ux_non_staggered", "uy_non_staggered"]),
+        (["ux", "ux_non_staggered"], 2, ["ux", "ux_non_staggered"]),
+        (["u_non_staggered"], 3, ["ux_non_staggered", "uy_non_staggered", "uz_non_staggered"]),
+        (["uz_non_staggered"], 3, ["uz_non_staggered"]),
+        (["u"], 2, ["ux", "uy"]),
+    ],
+)
+def test_non_staggered_aliases_match_python_keys(record, ndim, expected, tmp_path):
+    """MATLAB/Python u*_non_staggered aliases return the same keys on backend='cpp'."""
+    aliases = {"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"}
+    ctx = pytest.warns(DeprecationWarning, match="deprecated aliases") if aliases.intersection(record) else nullcontext()
+    with ctx as caught:
+        result = _cpp_velocity_result(record, ndim, tmp_path)
+    if aliases.intersection(record):
+        assert sum("deprecated aliases" in str(w.message) for w in caught) == 1
+    assert sorted(result) == sorted(expected)
+    for i, a in enumerate("xyz"[:ndim]):
+        for key in (f"u{a}", f"u{a}_non_staggered"):
+            if key in result:
+                np.testing.assert_array_equal(result[key], i + 1)
+
+
+def test_u_non_staggered_aliases_deprecated_cpp(tmp_path):
+    """u_non_staggered aliases emit one DeprecationWarning per run on backend='cpp'."""
+    kgrid = kWaveGrid((8, 8), (1e-4, 1e-4))
+    kgrid.setTime(4, 1e-8)
+    source, mask = kSource(), np.ones((8, 8), dtype=bool)
+    source.p0 = np.zeros((8, 8))
+    source.p0[4, 4] = 1.0
+    sensor = kSensor(mask=mask, record=["u_non_staggered"])
+    kwargs = dict(backend="cpp", save_only=True, data_path=str(tmp_path), pml_inside=True, pml_size=2, quiet=True)
+    with pytest.warns(DeprecationWarning, match='use "u" / "ux" / "uy" / "uz"') as caught:
+        kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, sensor, **kwargs)
+    assert sum(issubclass(w.category, DeprecationWarning) for w in caught) == 1

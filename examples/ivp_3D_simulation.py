@@ -123,8 +123,7 @@ if __name__ == "__main__":
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
 
     # plot the final pressure in three orthogonal slices
-    Nx_pml = p_final.shape[0]  # grid size after PML stripping
-    mid = Nx_pml // 2
+    mid = p_final.shape[0] // 2  # p_final covers the full grid, PML included (pml_inside=True)
 
     ax = axes[0]
     im = ax.imshow(p_final[:, :, mid].T, cmap="RdBu_r")
