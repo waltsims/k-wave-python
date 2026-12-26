@@ -13,17 +13,27 @@ filtering of a time-varying drive.
 Initial pressure
 ----------------
 
-``kspaceFirstOrder()`` smooths ``p0`` by default (``smooth_p0=True``)
-with a Blackman window, restoring the original peak. That is the right
-default for discs, vessel maps, and photoacoustic images loaded from
-pixels.
+In 2-D and 3-D, ``kspaceFirstOrder()`` smooths ``p0`` by default
+(``smooth_p0=True``) with a Blackman window, restoring the original
+peak. That is the right default for discs, vessel maps, and
+photoacoustic images loaded from pixels.
+
+**1-D is the exception.** The unified entry point applies that window
+only when ``kgrid.dim >= 2``. A 1-D delta or step in ``p0`` is left
+untouched unless you smooth it yourself.
 
 .. code-block:: python
 
    sensor_data = kspaceFirstOrder(
        kgrid, medium, source, sensor,
-       smooth_p0=True,   # default
+       smooth_p0=True,   # default; no-op in 1-D
    )
+
+   # 1-D: smooth by hand before the solve
+   import numpy as np
+   from kwave.utils.filters import smooth
+
+   source.p0 = np.asarray(smooth(source.p0, restore_max=True)).reshape(-1)
 
 Turn it off only when the initial field is already band-limited, or
 when you are matching a reference that disabled smoothing:
