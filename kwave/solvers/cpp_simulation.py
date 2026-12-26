@@ -51,6 +51,28 @@ def _warn_u_non_staggered_aliases(record):
         )
 
 
+def _expand_record(record, ndim):
+    """Expand shorthand record fields to per-axis fields.
+
+    Returns the set of fields the caller actually requested (after expansion).
+    """
+    record = set(record)
+    axes = "xyz"[:ndim]
+    # Expand "u" → "ux", "uy", ("uz" in 3D)
+    if "u" in record:
+        record.discard("u")
+        record.update(f"u{a}" for a in axes)
+    # Expand "u_non_staggered" → "ux_non_staggered", etc. (deprecated alias)
+    if "u_non_staggered" in record:
+        record.discard("u_non_staggered")
+        record.update(f"u{a}_non_staggered" for a in axes)
+    # Expand "u_staggered" → "ux_staggered", etc.
+    if "u_staggered" in record:
+        record.discard("u_staggered")
+        record.update(f"u{a}_staggered" for a in axes)
+    return record
+
+
 def _record_flags(sensor, Nt):
     record = getattr(sensor, "record", None) or ["p"]
     record = [record] if isinstance(record, str) else record
@@ -80,6 +102,10 @@ class CppSimulation:
         self.use_sg = use_sg
         self.ndim = kgrid.dim
         self.flags = _record_flags(sensor, int(kgrid.Nt))
+        # Track requested fields (with shorthand expansion) to filter output
+        record = getattr(sensor, "record", None) or ["p"]
+        record = [record] if isinstance(record, str) else list(record)
+        self._requested_record = _expand_record(record, kgrid.dim)
 
     def prepare(self, data_path=None):
         """Write HDF5 input file. Returns (input_file, output_file)."""
@@ -117,7 +143,8 @@ class CppSimulation:
             )
             result = self._parse_output(output_file)
             result = self._fix_output_order(result)
-            return self._alias_non_staggered(result)
+            result = self._alias_non_staggered(result)
+            return {k: v for k, v in result.items() if k in self._requested_record}
         finally:
             if cleanup:
                 try:
