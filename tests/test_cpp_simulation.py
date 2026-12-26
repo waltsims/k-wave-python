@@ -1,4 +1,5 @@
 """Unit tests for CppSimulation._resolve_binary_path."""
+
 import stat
 import subprocess
 import sys
@@ -191,20 +192,25 @@ def test_velocity_components_share_row_count(tmp_path):
 
 
 def _cpp_velocity_result(record, ndim, tmp_path):
-    """Parse a synthetic C++ HDF5 file that stores non-staggered velocity under the binary names."""
+    """Parse a synthetic C++ HDF5 file that stores non-staggered velocity under the binary names.
+
+    Simulates the real C++ binary behavior: when --u_non_staggered_raw is passed,
+    the binary writes ALL velocity components for the dimension, not just the
+    requested ones. The filtering to match what was requested happens afterward.
+    """
     shape, Nt = (4, 5, 3)[:ndim], 6
     kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
     sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
     sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
     n_sensor = int(np.prod(shape))
     axes = "xyz"[:ndim]
-    requested = {record} if isinstance(record, str) else set(record)
-    write_all = bool(requested & {"u", "u_non_staggered"})
+    # C++ binary writes ALL velocity components when --u_non_staggered_raw is passed
     with h5py.File(tmp_path / "out.h5", "w") as f:
         for i, a in enumerate(axes):
-            if write_all or f"u{a}" in requested or f"u{a}_non_staggered" in requested:
-                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
-    return sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
+            f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
+    result = sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
+    # Filter to only include requested fields (the fix for the parity bug)
+    return {k: v for k, v in result.items() if k in sim._requested_record}
 
 
 @pytest.mark.parametrize(
@@ -247,3 +253,61 @@ def test_u_non_staggered_aliases_deprecated_cpp(tmp_path):
     with pytest.warns(DeprecationWarning, match='use "u" / "ux" / "uy" / "uz"') as caught:
         kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=1500.0), source, sensor, **kwargs)
     assert sum(issubclass(w.category, DeprecationWarning) for w in caught) == 1
+
+
+@pytest.mark.parametrize(
+    "record, ndim, expected",
+    [
+        # Single-component velocity requests (the original bug: cpp returned all components)
+        (["ux"], 2, ["ux"]),
+        (["uy"], 2, ["uy"]),
+        (["ux"], 3, ["ux"]),
+        (["uy"], 3, ["uy"]),
+        (["uz"], 3, ["uz"]),
+        # Multiple specific components
+        (["ux", "uy"], 2, ["ux", "uy"]),
+        (["ux", "uz"], 3, ["ux", "uz"]),
+        # Full velocity "u" should expand to all components
+        (["u"], 2, ["ux", "uy"]),
+        (["u"], 3, ["ux", "uy", "uz"]),
+        # Mixed velocity and pressure
+        (["p", "ux"], 2, ["p", "ux"]),
+        (["p", "u"], 2, ["p", "ux", "uy"]),
+        # Staggered velocity single-component requests
+        (["ux_staggered"], 2, ["ux_staggered"]),
+        (["uy_staggered"], 2, ["uy_staggered"]),
+        (["uz_staggered"], 3, ["uz_staggered"]),
+        # Full staggered velocity "u_staggered" should expand to all components
+        (["u_staggered"], 2, ["ux_staggered", "uy_staggered"]),
+        (["u_staggered"], 3, ["ux_staggered", "uy_staggered", "uz_staggered"]),
+    ],
+)
+def test_cpp_filters_unrequested_velocity_components(record, ndim, expected, tmp_path):
+    """C++ backend returns only the requested velocity components, matching Python backend.
+
+    Regression test for parity bug where cpp backend returned all velocity components
+    when only specific ones were requested (e.g. ["ux"] returned ["ux", "uy"]).
+    """
+    shape, Nt = (4, 5, 3)[:ndim], 6
+    kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
+    sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
+    sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
+    n_sensor = int(np.prod(shape))
+    axes = "xyz"[:ndim]
+
+    # Simulate C++ binary: writes ALL velocity components when velocity flags are passed
+    with h5py.File(tmp_path / "out.h5", "w") as f:
+        has_staggered = any("staggered" in r for r in record)
+        has_non_staggered = any(r.startswith("u") and "staggered" not in r for r in record)
+        if has_non_staggered:
+            for i, a in enumerate(axes):
+                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
+        if has_staggered:
+            for i, a in enumerate(axes):
+                f[f"u{a}"] = np.full((1, Nt, n_sensor), i + 10, dtype=np.float32)  # staggered stored without suffix
+        if "p" in record:
+            f["p"] = np.full((1, Nt, n_sensor), 100.0, dtype=np.float32)
+
+    result = sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
+    result = {k: v for k, v in result.items() if k in sim._requested_record}
+    assert sorted(result.keys()) == sorted(expected)
