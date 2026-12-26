@@ -191,26 +191,80 @@ def test_velocity_components_share_row_count(tmp_path):
         assert f["ux_source_input"].shape[-1] == f["uy_source_input"].shape[-1] == 2 and f["u_source_many"][()].item() == 1
 
 
-def _cpp_velocity_result(record, ndim, tmp_path):
-    """Parse a synthetic C++ HDF5 file that stores non-staggered velocity under the binary names.
+def _write_mock_velocity_output(output_file, ndim, n_sensor, Nt, grid_shape, write_fields):
+    """Write synthetic velocity output mimicking the real C++ binary.
 
-    Simulates the real C++ binary behavior: when --u_non_staggered_raw is passed,
-    the binary writes ALL velocity components for the dimension, not just the
-    requested ones. The filtering to match what was requested happens afterward.
+    The C++ binary writes ALL velocity components for the dimension when any velocity
+    flag is passed, regardless of which specific components were requested.
+    """
+    axes = "xyz"[:ndim]
+    with h5py.File(output_file, "w") as f:
+        if "non_staggered" in write_fields:
+            for i, a in enumerate(axes):
+                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
+        if "staggered" in write_fields:
+            for i, a in enumerate(axes):
+                f[f"u{a}"] = np.full((1, Nt, n_sensor), i + 10, dtype=np.float32)
+        if "final" in write_fields:
+            for i, a in enumerate(axes):
+                f[f"u{a}_final"] = np.full(grid_shape[::-1], i + 100, dtype=np.float32)  # F-order on disk
+        if "p" in write_fields:
+            f["p"] = np.full((1, Nt, n_sensor), 100.0, dtype=np.float32)
+
+
+def _run_cpp_with_mock(sim, ndim, n_sensor, Nt, grid_shape, write_fields, tmp_path):
+    """Run CppSimulation.run() with mocked prepare() and _execute().
+
+    Mocks the HDF5 I/O to avoid needing a full kgrid object, while testing
+    the complete output parsing and filtering path in run().
+    """
+    input_file = str(tmp_path / "kwave_input.h5")
+    output_file = str(tmp_path / "kwave_output.h5")
+
+    def mock_prepare(data_path=None):
+        return input_file, output_file
+
+    def mock_execute(inp, out, **kwargs):
+        _write_mock_velocity_output(out, ndim, n_sensor, Nt, grid_shape, write_fields)
+
+    original_prepare = sim.prepare
+    original_execute = sim._execute
+    sim.prepare = mock_prepare
+    sim._execute = mock_execute
+    try:
+        return sim.run(data_path=str(tmp_path))
+    finally:
+        sim.prepare = original_prepare
+        sim._execute = original_execute
+
+
+def _cpp_velocity_result(record, ndim, tmp_path):
+    """Run CppSimulation.run() with mocked I/O to test velocity output filtering.
+
+    Simulates the real C++ binary behavior: when velocity flags are passed, the binary
+    writes ALL velocity components for the dimension, not just the requested ones.
+    The filtering to match what was requested happens inside run().
     """
     shape, Nt = (4, 5, 3)[:ndim], 6
     kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
     sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
     sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
     n_sensor = int(np.prod(shape))
-    axes = "xyz"[:ndim]
-    # C++ binary writes ALL velocity components when --u_non_staggered_raw is passed
-    with h5py.File(tmp_path / "out.h5", "w") as f:
-        for i, a in enumerate(axes):
-            f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
-    result = sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
-    # Filter to only include requested fields (the fix for the parity bug)
-    return {k: v for k, v in result.items() if k in sim._requested_record}
+
+    # Determine which field types to write based on record (simulating C++ binary behavior)
+    write_fields = set()
+    for r in record:
+        if r.startswith("u"):
+            if "_staggered" in r and "_non_staggered" not in r:
+                write_fields.add("staggered")
+            elif "_final" in r:
+                write_fields.add("final")
+            else:
+                write_fields.add("non_staggered")
+        elif r == "p":
+            write_fields.add("p")
+
+    return _run_cpp_with_mock(sim, ndim, n_sensor, Nt, shape, write_fields, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -280,6 +334,16 @@ def test_u_non_staggered_aliases_deprecated_cpp(tmp_path):
         # Full staggered velocity "u_staggered" should expand to all components
         (["u_staggered"], 2, ["ux_staggered", "uy_staggered"]),
         (["u_staggered"], 3, ["ux_staggered", "uy_staggered", "uz_staggered"]),
+        # Final velocity single-component requests
+        (["ux_final"], 2, ["ux_final"]),
+        (["uy_final"], 2, ["uy_final"]),
+        (["uz_final"], 3, ["uz_final"]),
+        # Full final velocity "u_final" should expand to all components
+        (["u_final"], 2, ["ux_final", "uy_final"]),
+        (["u_final"], 3, ["ux_final", "uy_final", "uz_final"]),
+        # Mixed final and time-series
+        (["ux", "ux_final"], 2, ["ux", "ux_final"]),
+        (["u", "u_final"], 2, ["ux", "uy", "ux_final", "uy_final"]),
     ],
 )
 def test_cpp_filters_unrequested_velocity_components(record, ndim, expected, tmp_path):
@@ -287,27 +351,28 @@ def test_cpp_filters_unrequested_velocity_components(record, ndim, expected, tmp
 
     Regression test for parity bug where cpp backend returned all velocity components
     when only specific ones were requested (e.g. ["ux"] returned ["ux", "uy"]).
+
+    Uses CppSimulation.run() with mocked prepare() and _execute() to test the full
+    output parsing and filtering path.
     """
     shape, Nt = (4, 5, 3)[:ndim], 6
     kgrid = SimpleNamespace(dim=ndim, N=shape, Nt=Nt)
     sensor = SimpleNamespace(mask=np.ones(shape, dtype=bool), record=record)
     sim = CppSimulation(kgrid, None, None, sensor, pml_size=(2,) * ndim, pml_alpha=(2,) * ndim)
     n_sensor = int(np.prod(shape))
-    axes = "xyz"[:ndim]
 
-    # Simulate C++ binary: writes ALL velocity components when velocity flags are passed
-    with h5py.File(tmp_path / "out.h5", "w") as f:
-        has_staggered = any("staggered" in r for r in record)
-        has_non_staggered = any(r.startswith("u") and "staggered" not in r for r in record)
-        if has_non_staggered:
-            for i, a in enumerate(axes):
-                f[f"u{a}_non_staggered"] = np.full((1, Nt, n_sensor), i + 1, dtype=np.float32)
-        if has_staggered:
-            for i, a in enumerate(axes):
-                f[f"u{a}"] = np.full((1, Nt, n_sensor), i + 10, dtype=np.float32)  # staggered stored without suffix
-        if "p" in record:
-            f["p"] = np.full((1, Nt, n_sensor), 100.0, dtype=np.float32)
+    # Determine which field types to write based on record (simulating C++ binary behavior)
+    write_fields = set()
+    for r in record:
+        if r.startswith("u"):
+            if "_staggered" in r and "_non_staggered" not in r:
+                write_fields.add("staggered")
+            elif "_final" in r:
+                write_fields.add("final")
+            else:
+                write_fields.add("non_staggered")
+        elif r == "p":
+            write_fields.add("p")
 
-    result = sim._alias_non_staggered(sim._fix_output_order(sim._parse_output(tmp_path / "out.h5")))
-    result = {k: v for k, v in result.items() if k in sim._requested_record}
+    result = _run_cpp_with_mock(sim, ndim, n_sensor, Nt, shape, write_fields, tmp_path)
     assert sorted(result.keys()) == sorted(expected)

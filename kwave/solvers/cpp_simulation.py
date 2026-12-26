@@ -55,6 +55,7 @@ def _expand_record(record, ndim):
     """Expand shorthand record fields to per-axis fields.
 
     Returns the set of fields the caller actually requested (after expansion).
+    Matches the Python backend's expansion logic for the flags the C++ backend supports.
     """
     record = set(record)
     axes = "xyz"[:ndim]
@@ -62,14 +63,11 @@ def _expand_record(record, ndim):
     if "u" in record:
         record.discard("u")
         record.update(f"u{a}" for a in axes)
-    # Expand "u_non_staggered" → "ux_non_staggered", etc. (deprecated alias)
-    if "u_non_staggered" in record:
-        record.discard("u_non_staggered")
-        record.update(f"u{a}_non_staggered" for a in axes)
-    # Expand "u_staggered" → "ux_staggered", etc.
-    if "u_staggered" in record:
-        record.discard("u_staggered")
-        record.update(f"u{a}_staggered" for a in axes)
+    # Expand velocity shorthands with suffixes (matches Python backend)
+    for suffix in ("_staggered", "_final", "_non_staggered"):
+        if f"u{suffix}" in record:
+            record.discard(f"u{suffix}")
+            record.update(f"u{a}{suffix}" for a in axes)
     return record
 
 
