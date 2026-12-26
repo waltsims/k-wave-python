@@ -53,7 +53,7 @@ in water and records the expanding wave on a line through the origin.
    X, Y = np.meshgrid(kgrid.x_vec.ravel(), kgrid.y_vec.ravel(), indexing="ij")
    source.p0 = np.where(X**2 + Y**2 <= (2e-3) ** 2, 1.0e4, 0.0)
 
-   # 4. Sensor: horizontal line through the centre
+   # 4. Sensor: line along x at y = 0 (array axis 0 is x, axis 1 is y)
    sensor_mask = np.zeros((Nx, Ny), dtype=bool)
    sensor_mask[:, Ny // 2] = True
    sensor = kSensor(mask=sensor_mask)
@@ -89,27 +89,30 @@ Plot the result
    import matplotlib.pyplot as plt
 
    t_us = np.squeeze(kgrid.t_array) * 1e6
+   x_mm = kgrid.x_vec.ravel() * 1e3
    y_mm = kgrid.y_vec.ravel() * 1e3
 
    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 
+   # p_final is (Nx, Ny): rows are x, columns are y
    axes[0].imshow(
-       sensor_data["p_final"].T,
-       extent=[y_mm[0], y_mm[-1], y_mm[-1], y_mm[0]],
+       sensor_data["p_final"],
+       extent=[y_mm[0], y_mm[-1], x_mm[-1], x_mm[0]],
        cmap="RdBu_r",
    )
    axes[0].set_xlabel("y [mm]")
    axes[0].set_ylabel("x [mm]")
    axes[0].set_title("Pressure at the last time step")
 
+   # Line sensor points follow x at fixed y; rows of p are C-order of the mask
    axes[1].imshow(
        sensor_data["p"],
        aspect="auto",
-       extent=[t_us[0], t_us[-1], y_mm[-1], y_mm[0]],
+       extent=[t_us[0], t_us[-1], x_mm[-1], x_mm[0]],
        cmap="RdBu_r",
    )
    axes[1].set_xlabel("Time [µs]")
-   axes[1].set_ylabel("y [mm]")
+   axes[1].set_ylabel("x [mm]")
    axes[1].set_title("Line sensor")
 
    fig.tight_layout()

@@ -37,9 +37,12 @@ Off-grid receivers are given as coordinates in metres, shape
    # or: sensor_points = np.array([[x1, x2, ...], [y1, y2, ...]])
    sensor = kSensor(mask=sensor_points)
 
-The Python backend interpolates; the C++ backend converts Cartesian
-*sensor* masks to the nearest binary grid. Cartesian *source* masks are
-Python-backend only.
+The Python backend interpolates Cartesian *sensor* masks; the C++ backend
+snaps them to the nearest binary grid. Both backends require binary,
+grid-shaped *source* masks (``p_mask``, ``u_mask``). Cartesian source
+masks are not supported: the Python solver flattens ``p_mask`` as a
+binary grid array, and the default outside PML pads that array as if it
+were a field on the grid.
 
 What to record
 --------------

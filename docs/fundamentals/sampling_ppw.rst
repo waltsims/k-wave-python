@@ -81,13 +81,29 @@ Filtering unsupported frequencies
 
 If a source signal contains energy above ``f_max``, that energy aliases
 onto lower frequencies and contaminates the whole field.
-``filter_time_series`` low-passes the drive at a PPW cutoff (default 3):
+``filter_time_series`` low-passes one time series at a PPW cutoff
+(default 3). It accepts a single row or column, typically the
+``(1, Nt)`` array returned by ``tone_burst``. A multi-row drive such as
+``(n_source, Nt)`` raises ``TypeError``. Filter first, then broadcast:
 
 .. code-block:: python
 
+   from kwave.kgrid import kWaveGrid
+   from kwave.kmedium import kWaveMedium
    from kwave.utils.filters import filter_time_series
+   from kwave.utils.signals import tone_burst
 
-   source.p = filter_time_series(kgrid, medium, source.p)  # ppw=3
+   kgrid = kWaveGrid([128, 128], [100e-6, 100e-6])
+   medium = kWaveMedium(sound_speed=1500.0)
+   kgrid.makeTime(medium.sound_speed)
+
+   burst = tone_burst(1.0 / kgrid.dt, 1.0e6, num_cycles=4, signal_length=int(kgrid.Nt))
+   burst = filter_time_series(kgrid, medium, burst)  # ppw=3; shape (1, Nt)
+   source_p = burst  # broadcast to every point in p_mask
+
+   # Per-element drives: filter each row, then stack
+   # rows = [filter_time_series(kgrid, medium, row) for row in drive]
+   # source_p = np.vstack(rows)
 
 See :ghfile:`examples/na_filtering_part_1.py` for an unfiltered impulse,
 and :doc:`staircasing_smoothing` for the spatial counterpart.

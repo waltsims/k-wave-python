@@ -42,18 +42,35 @@ You can also set the axis by hand when a protocol needs a specific
 Why 0.3
 -------
 
-A leapfrog / k-space scheme is stable only below a CFL limit. For the
-pseudospectral first-order method the practical bound is about
-:math:`2 / (\pi \sqrt{d})` in ``d`` dimensions — roughly 0.64 in 1-D,
-0.45 in 2-D, 0.37 in 3-D. The solver warns if your ``dt`` exceeds that
-bound. The default 0.3 sits under all three, with margin for
-heterogeneous ``c``.
+``kspaceFirstOrder()`` warns when the CFL number exceeds the
+*uncorrected* pseudospectral leapfrog bound
+:math:`2 / (\pi \sqrt{d})` — about 0.64 in 1-D, 0.45 in 2-D, 0.37 in
+3-D. That warning is a conservative accuracy and robustness check. It is
+not the stability limit of the default k-space method.
 
-The k-space correction (``use_kspace=True``, the default) compensates
-the leading time-stepping error of the finite-difference step. It does
-**not** repeal the CFL limit. Turning it off (``use_kspace=False``)
-makes the scheme more dispersive; keep it on unless you are reproducing
-a reference that disabled it.
+With ``use_kspace=True`` (the default), a homogeneous lossless medium
+whose reference sound speed is at least ``c_max`` is unconditionally
+stable: ``check_stability`` returns infinity. The correction removes the
+classic leapfrog CFL bound in that case. Stability becomes finite again
+when the medium is absorbing, or when ``sound_speed_ref`` is below
+``c_max``. Heterogeneous maps make the homogeneous estimate only
+approximate.
+
+Keep CFL = 0.3 anyway. A larger step can stay stable and still be
+inaccurate, and ``makeTime`` uses 0.3 so a first run stays inside the
+warning threshold in 1-D, 2-D, and 3-D. Turning the correction off
+(``use_kspace=False``) restores the leapfrog bound and adds dispersion.
+
+.. code-block:: python
+
+   from kwave.kgrid import kWaveGrid
+   from kwave.kmedium import kWaveMedium
+   from kwave.utils.checks import check_stability
+
+   kgrid = kWaveGrid([128, 128], [100e-6, 100e-6])
+   medium = kWaveMedium(sound_speed=1500.0)
+   kgrid.makeTime(medium.sound_speed)
+   print(check_stability(kgrid, medium))  # inf for homogeneous lossless water
 
 Smaller CFL is safer and more expensive. Halving CFL doubles ``Nt`` for
 the same physical duration. If a run is unstable, first check that

@@ -21,8 +21,9 @@ creates a pressure map, then the ultrasound propagates.
    source.p0[64, 64] = 1.0e4  # 10 kPa at one pixel — see smoothing below
 
 ``p0`` must match the grid shape. Sharp edges and single-pixel spikes
-excite spatial frequencies the grid cannot carry; ``kspaceFirstOrder()``
-smooths ``p0`` by default (``smooth_p0=True``). See
+excite spatial frequencies the grid cannot carry. In 2-D and 3-D,
+``kspaceFirstOrder()`` smooths ``p0`` by default (``smooth_p0=True``).
+1-D runs skip that automatic window; smooth ``p0`` yourself. See
 :doc:`../fundamentals/staircasing_smoothing`.
 
 Time-varying pressure
@@ -95,7 +96,8 @@ A sinusoid that starts or stops abruptly, or a frequency above the grid
 limit, aliases. Two cheap protections:
 
 * taper the burst (``tone_burst`` already applies a Gaussian envelope)
-* run ``filter_time_series(kgrid, medium, source.p)`` before the solve
+* run ``filter_time_series`` on a single time series, then broadcast
+  (a multi-row ``source.p`` raises ``TypeError``)
 
 See :ghfile:`examples/na_filtering_part_3.py`.
 
