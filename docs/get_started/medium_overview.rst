@@ -1,48 +1,103 @@
-Medium: Material Properties
+Medium: material properties
 ===========================
 
-The medium defines the material properties through which acoustic waves propagate. It forms the second of the four core components that define every k-Wave simulation.
+``kWaveMedium`` tells the solver how fast waves travel, how dense the
+material is, and whether energy is absorbed or steepens nonlinearly.
 
-Key Properties
---------------
+Sound speed is required. Density is required whenever the medium is
+heterogeneous or you record velocity. Absorption and nonlinearity are off
+until you set them.
 
-**Sound Speed** (``sound_speed``): Speed at which acoustic waves travel through the material [m/s]. Required for all simulations.
+Homogeneous medium
+------------------
 
-**Density** (``density``): Material density [kg/m³]. Affects impedance and reflection at interfaces.
-
-**Absorption** (``alpha_coeff``, ``alpha_power``): Acoustic energy loss following :math:`\alpha(f)=\alpha_0\,f^{y}`, with units typically dB/(MHz^:math:`y`·cm).
-
-**Nonlinearity** (``BonA``): B/A parameter controlling nonlinear wave-steepening effects.
-
-Homogeneous vs Heterogeneous
-----------------------------
-
-**Homogeneous**: Uniform properties throughout domain:
+A scalar applies everywhere:
 
 .. code-block:: python
 
-   medium = kWaveMedium(sound_speed=1540)  # Soft-tissue-like medium
+   from kwave.kmedium import kWaveMedium
 
-**Heterogeneous**: Spatially varying properties:
+   water = kWaveMedium(sound_speed=1500.0, density=1000.0)
 
-.. code-block:: python
-
-   medium = kWaveMedium(sound_speed=c_map)  # c_map shape: (Nx[, Ny[, Nz]]) in m/s
-
-Common Media
-------------
-
-.. code-block:: python
-
-   # Water (lossless)
-   water = kWaveMedium(sound_speed=1500, density=1000)
-   
-   # Soft tissue (with absorption)
    tissue = kWaveMedium(
-       sound_speed=1540,
-       density=1000,
-       alpha_coeff=0.75,  # dB/(MHz^alpha_power·cm)
-       alpha_power=1.5,   # typical for soft tissue
+       sound_speed=1540.0,
+       density=1000.0,
+       alpha_coeff=0.75,  # [dB/(MHz^y cm)]
+       alpha_power=1.5,   # y in the power law; soft tissue is near 1.1–1.5
    )
 
-For detailed material-property databases and advanced absorption modeling, see :doc:`../fundamentals/understanding_media`. 
+Heterogeneous medium
+--------------------
+
+Pass arrays with the same shape as the grid:
+
+.. code-block:: python
+
+   import numpy as np
+   from kwave.kmedium import kWaveMedium
+
+   Nx = Ny = 128
+   c = 1500.0 * np.ones((Nx, Ny))
+   rho = 1000.0 * np.ones((Nx, Ny))
+   c[:64, :] = 1800.0     # faster layer
+   rho[:, 64:] = 1200.0   # denser layer
+
+   medium = kWaveMedium(sound_speed=c, density=rho)
+
+Call ``kgrid.makeTime(c)`` with the full map so the time step uses
+``max(c)`` and the duration uses ``min(c)``.
+
+Impedance, reflection, refraction
+---------------------------------
+
+The characteristic impedance is :math:`Z = \rho c`. A plane wave hitting a
+flat interface at normal incidence reflects with pressure coefficient
+
+.. math::
+
+   R = \frac{Z_2 - Z_1}{Z_2 + Z_1}
+
+and transmits with :math:`T = 2 Z_2 / (Z_2 + Z_1)`. A change in ``c``
+alone also refracts the wave (Snell's law). Heterogeneous maps in k-Wave
+are how you build layers, cysts, and skull — and they are also why you
+need more PPW than in water: interfaces inject high spatial frequencies.
+See :ghfile:`examples/ivp_heterogeneous_medium.py`.
+
+Absorption and dispersion
+-------------------------
+
+Soft tissue attenuates approximately as a power law
+
+.. math::
+
+   \alpha(f) = \alpha_0 f^{y}
+
+with ``alpha_coeff`` = :math:`\alpha_0` in dB/(MHz\ :sup:`y` cm) and
+``alpha_power`` = :math:`y`. Causality ties that absorption to dispersion:
+higher frequencies travel slightly faster. ``alpha_power = 1`` is singular
+in the dispersion term; use a value close to 1, or set
+``alpha_mode="no_dispersion"`` if you only want the loss.
+
+Nonlinearity
+------------
+
+``BonA`` is the nonlinearity parameter B/A (about 5 for water, 6–10 for
+tissue). Finite-amplitude waves steepen and generate harmonics. Those
+harmonics sit at 2f, 3f, … so the grid must resolve the highest harmonic
+you care about, not just the drive frequency. See
+:ghfile:`examples/na_modelling_nonlinearity.py` and
+:doc:`../fundamentals/sampling_ppw`.
+
+======================= =====================================================
+Field                   Meaning
+======================= =====================================================
+``sound_speed``         compressional sound speed [m/s]
+``density``             mass density [kg/m³]
+``sound_speed_ref``     reference speed in the k-space operator (default: max)
+``alpha_coeff``         power-law absorption prefactor
+``alpha_power``         power-law exponent ``y``
+``alpha_mode``          ``"no_absorption"``, ``"no_dispersion"``, or ``"stokes"``
+``BonA``                nonlinearity parameter B/A
+======================= =====================================================
+
+Next: :doc:`source_overview`.
