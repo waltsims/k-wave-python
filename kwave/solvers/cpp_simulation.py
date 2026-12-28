@@ -517,6 +517,8 @@ class CppSimulation:
         import kwave
 
         binary_name = "kspaceFirstOrder-CUDA" if device == "gpu" else "kspaceFirstOrder-OMP"
+        if kwave.PLATFORM == "windows":
+            binary_name += ".exe"
         resolved = kwave.BINARY_PATH / binary_name
         if not resolved.exists():
             if kwave.PLATFORM == "darwin" and device == "gpu":
