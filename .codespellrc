@@ -1,0 +1,2 @@
+[codespell]
+skip = cpp,uv.lock,*.lock
