@@ -50,7 +50,7 @@ test = ["pytest",
         "testfixtures==8.3.0",
         "requests==2.34.2",
         "psutil>=5.9"]
-example = ["gdown==6.5.2"]
+example = ["gdown==7.0.0"]
 benchmark = ["psutil>=5.9"]
 docs = [ "sphinx<9",
     "sphinx-mdinclude==0.6.2",
