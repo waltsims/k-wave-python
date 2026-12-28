@@ -109,10 +109,10 @@ def test_binary_release_falls_back_before_v090():
     assert repo == "kspacefirstorder-unified"
     assert tag == "v1.4.2"
     assert url == "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.2/"
-    # Current master stays on the fallback until __version__ reaches 0.9.0.
-    assert kwave.BINARY_VERSION == "v1.4.2"
+    _, current_tag, current_url = kwave.resolve_binary_release(kwave.__version__)
+    assert kwave.BINARY_VERSION == current_tag
     omp_urls = kwave.URL_DICT["linux"]["omp"]
-    assert omp_urls[0].startswith(url)
+    assert omp_urls[0].startswith(current_url)
 
 
 def test_binary_release_uses_k_wave_python_from_v090():

@@ -14,9 +14,11 @@ endforeach()
 set(COMMON_FLOAT_FLAGS -O3 -fno-fast-math -ffp-contract=fast -fno-finite-math-only -fno-strict-aliasing)
 
 # TODO: create a better way to find homebrew
-set(HOMEBREW_PREFIX /opt/homebrew)
-if(NOT EXISTS "${HOMEBREW_PREFIX}/opt/hdf5")
-    set(HOMEBREW_PREFIX /usr/local)
+if(NOT DEFINED HOMEBREW_PREFIX)
+    set(HOMEBREW_PREFIX /opt/homebrew)
+    if(NOT EXISTS "${HOMEBREW_PREFIX}/opt/hdf5")
+        set(HOMEBREW_PREFIX /usr/local)
+    endif()
 endif()
 
 set(_include_dirs

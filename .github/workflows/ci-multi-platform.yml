@@ -139,7 +139,7 @@ jobs:
           export CC=/usr/bin/gcc-12 CXX=/usr/bin/g++-12 CUDAHOSTCXX=/usr/bin/g++-12
           cmake -S cpp/repos/kspaceFirstOrder-cuda-linux -B build/cuda-linux \
             -DCMAKE_BUILD_TYPE=Release \
-            -DKSPACE_CPU_ARCH=native \
+            -DKSPACE_CPU_ARCH=avx2 \
             -DHDF5_ROOT=/usr/lib/x86_64-linux-gnu/hdf5/serial \
             -DCUDAToolkit_ROOT=/usr/local/cuda
 
@@ -184,7 +184,7 @@ jobs:
           echo "CUDA nvcc version:"; if command -v nvcc; then nvcc --version; fi
           echo "HDF5 libs:"; ldconfig -p | grep -i hdf5 || true
   macos-openmp:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
