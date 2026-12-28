@@ -54,7 +54,7 @@ def run_smoke_tests():
     cuda_bin = kwave.BINARY_PATH / "kspaceFirstOrder-CUDA"
     metadata = json.loads((kwave.BINARY_PATH / "kspaceFirstOrder-CUDA_metadata.json").read_text())
     assert cuda_bin.exists(), f"CUDA binary missing at {cuda_bin}"
-    assert metadata["version"] == kwave.BINARY_VERSION == "v1.4.2", metadata
+    assert metadata["version"] == kwave.BINARY_VERSION, metadata
 
     def run(setup, **kwargs):
         kgrid, medium, source = setup()

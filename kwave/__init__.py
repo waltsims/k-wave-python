@@ -7,6 +7,7 @@ import stat
 import warnings
 from pathlib import Path
 from typing import List
+from urllib.error import URLError
 from urllib.request import urlretrieve
 
 # Test installation with:
@@ -15,13 +16,45 @@ __version__ = "0.7.0"
 
 # Constants and Configurations
 URL_BASE = "https://github.com/waltsims/"
-BINARY_VERSION = "v1.4.2"
-# Single unified release hosts every platform binary + Windows runtime DLL
-# (consolidated from 5 mirror repos in v1.4.2; see kspacefirstorder-unified#13).
-# One version pin, one set of assets, one source-tree SHA. CUDA binary covers
-# compute capability 7.5+ (Turing through every Blackwell variant: B200/GB200,
-# B300/GB300, Jetson Thor, RTX 50xx, RTX PRO 6000 Blackwell, GB10/DGX Spark).
-_UNIFIED_RELEASE_URL = f"{URL_BASE}kspacefirstorder-unified/releases/download/{BINARY_VERSION}/"
+# C++ binaries move onto this repo's GitHub Releases at v0.9.0. Until then,
+# master/dev installs keep the last standalone unified-repo release so
+# `import kwave` still works before a k-wave-python tag with assets exists.
+_KWAVE_BINARY_RELEASE_FROM = "0.9.0"
+_FALLBACK_BINARY_REPO = "kspacefirstorder-unified"
+_FALLBACK_BINARY_VERSION = "v1.4.2"
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = []
+    for token in version.lstrip("v").replace("-", ".").split("."):
+        if token.isdigit():
+            parts.append(int(token))
+        else:
+            break
+    return tuple(parts)
+
+
+def resolve_binary_release(package_version: str = __version__) -> tuple[str, str, str]:
+    """Return ``(repo, tag, base_url)`` for C++ binary downloads.
+
+    From ``_KWAVE_BINARY_RELEASE_FROM`` onward, assets live on
+    ``waltsims/k-wave-python`` under the package tag (``v0.9.0``, …).
+    Earlier versions, including unreleased master, resolve to the last
+    ``kspacefirstorder-unified`` release.
+    """
+    if _version_tuple(package_version) >= _version_tuple(_KWAVE_BINARY_RELEASE_FROM):
+        tag = f"v{package_version.lstrip('v')}"
+        repo = "k-wave-python"
+    else:
+        tag = _FALLBACK_BINARY_VERSION
+        repo = _FALLBACK_BINARY_REPO
+    return repo, tag, f"{URL_BASE}{repo}/releases/download/{tag}/"
+
+
+_, BINARY_VERSION, _BINARY_RELEASE_URL = resolve_binary_release()
+# CUDA binary covers compute capability 7.5+ (Turing through every Blackwell
+# variant: B200/GB200, B300/GB300, Jetson Thor, RTX 50xx, RTX PRO 6000
+# Blackwell, GB10/DGX Spark).
 PLATFORM = platform.system().lower()
 
 if PLATFORM not in ["linux", "windows", "darwin"]:
@@ -83,7 +116,7 @@ ARCHITECTURES = ["omp", "cuda"]
 
 
 def _platform_binary_url(platform_name: str, architecture: str) -> list:
-    """URLs for a backend on a given platform from the unified v1.4.2+ release.
+    """URLs for a backend on a given platform from the resolved binary release.
 
     Takes ``platform_name`` explicitly so ``URL_DICT`` is correct for every OS
     key, not just the host's. ``_darwin_unsupported`` only suppresses URLs
@@ -96,12 +129,26 @@ def _platform_binary_url(platform_name: str, architecture: str) -> list:
         return []
     backend = "CUDA" if architecture == "cuda" else "OMP"
     ext = ".exe" if platform_name == "windows" else ""
-    exe_url = f"{_UNIFIED_RELEASE_URL}{EXECUTABLE_PREFIX}{backend}-{platform_name}{ext}"
+    exe_url = f"{_BINARY_RELEASE_URL}{EXECUTABLE_PREFIX}{backend}-{platform_name}{ext}"
     # Shared runtime DLLs ship with the OMP entry only — both backends find
     # them at the same BINARY_PATH, so attaching to both would download the
     # full 21-DLL bundle twice on first install.
-    dll_urls = [_UNIFIED_RELEASE_URL + dll for dll in WINDOWS_DLLS] if platform_name == "windows" and architecture == "omp" else []
+    dll_urls = [_BINARY_RELEASE_URL + dll for dll in WINDOWS_DLLS] if platform_name == "windows" and architecture == "omp" else []
     return [exe_url] + dll_urls
+
+
+def _fallback_binary_url(url: str) -> str | None:
+    """Map a k-wave-python release asset URL onto the last unified-repo release."""
+    prefix = f"{URL_BASE}k-wave-python/releases/download/"
+    if not url.startswith(prefix):
+        return None
+    asset_name = url.rsplit("/", 1)[-1]
+    return f"{URL_BASE}{_FALLBACK_BINARY_REPO}/releases/download/{_FALLBACK_BINARY_VERSION}/{asset_name}"
+
+
+def _download_url_candidates(url: str) -> list[str]:
+    fallback = _fallback_binary_url(url)
+    return [url, fallback] if fallback else [url]
 
 
 URL_DICT = {plat: {arch: _platform_binary_url(plat, arch) for arch in ARCHITECTURES} for plat in ["linux", "darwin", "windows"]}
@@ -155,8 +202,7 @@ def _ensure_executable(binary_filepath) -> None:
         # Don't abort import. The user can chmod +x manually or reinstall
         # into a writable location.
         logging.warning(
-            "kwave: cannot set executable bit on %s — backend='cpp' may fail with "
-            "Permission denied. Run `chmod +x` manually or reinstall.",
+            "kwave: cannot set executable bit on %s — backend='cpp' may fail with Permission denied. Run `chmod +x` manually or reinstall.",
             binary_filepath,
         )
 
@@ -185,9 +231,12 @@ def _is_binary_present(binary_name: str, binary_type: str) -> bool:
     if existing_metadata["file_hash"] != file_hash:
         return False
 
-    # If there is a new binary
+    # If there is a new binary. Cached unified-repo URLs stay valid while a
+    # k-wave-python release is still missing assets and downloads fell back.
     latest_urls = URL_DICT[PLATFORM][binary_type]
-    if existing_metadata["url"] not in latest_urls:
+    acceptable = set(latest_urls)
+    acceptable.update(fallback for url in latest_urls if (fallback := _fallback_binary_url(url)))
+    if existing_metadata["url"] not in acceptable:
         return False
 
     _ensure_executable(binary_filepath)
@@ -252,7 +301,7 @@ def download_binaries(system_os: str, bin_type: str):
     for url in URL_DICT[system_os][bin_type]:
         # Extract the asset name from the GitHub release URL, then map it to
         # the local install filename consumer code expects (see _local_filename).
-        binary_version, asset_name = url.split("/")[-2:]
+        asset_name = url.split("/")[-1]
         filename = _local_filename(asset_name)
 
         logging.log(logging.INFO, f"Downloading {asset_name} -> {filename} in {BINARY_PATH}...")
@@ -260,29 +309,44 @@ def download_binaries(system_os: str, bin_type: str):
         # Create the directory if it does not yet exist
         os.makedirs(BINARY_PATH, exist_ok=True)
 
-        # Download the binary file
-        try:
-            binary_filepath = os.path.join(BINARY_PATH, filename)
-            urlretrieve(url, binary_filepath)
-            _ensure_executable(binary_filepath)
-            _record_binary_metadata(binary_version=binary_version, binary_filepath=binary_filepath, binary_url=url, filename=filename)
-
-        except TimeoutError:
-            logging.log(
-                logging.WARN,
-                f"Download of {filename} timed out. "
-                "This can be due to slow internet connection. "
-                "Partially downloaded files will be removed.",
-            )
+        # Download the binary file. Prefer the resolved release URL; if that
+        # asset is missing (release still publishing, or a tag without
+        # binaries yet), retry the last unified-repo URL.
+        binary_filepath = os.path.join(BINARY_PATH, filename)
+        last_error = None
+        downloaded = False
+        for candidate in _download_url_candidates(url):
+            candidate_version = candidate.split("/")[-2]
             try:
-                os.remove(BINARY_PATH)
-            except Exception:
-                folder_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
-                logging.warning(
-                    "Error occurred while removing partially downloaded binary. "
-                    f"Please manually delete the `{folder_path}` folder which "
-                    "can be found in your virtual environment."
+                urlretrieve(candidate, binary_filepath)
+                _ensure_executable(binary_filepath)
+                _record_binary_metadata(
+                    binary_version=candidate_version, binary_filepath=binary_filepath, binary_url=candidate, filename=filename
                 )
+                downloaded = True
+                break
+            except TimeoutError as exc:
+                last_error = exc
+                logging.log(
+                    logging.WARN,
+                    f"Download of {filename} timed out. "
+                    "This can be due to slow internet connection. "
+                    "Partially downloaded files will be removed.",
+                )
+                try:
+                    os.remove(BINARY_PATH)
+                except Exception:
+                    folder_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin")
+                    logging.warning(
+                        "Error occurred while removing partially downloaded binary. "
+                        f"Please manually delete the `{folder_path}` folder which "
+                        "can be found in your virtual environment."
+                    )
+            except URLError as exc:
+                last_error = exc
+                logging.log(logging.INFO, f"Download of {candidate} failed ({exc}); trying fallback if available.")
+        if not downloaded and last_error is not None and not isinstance(last_error, TimeoutError):
+            raise last_error
 
 
 def install_binaries():

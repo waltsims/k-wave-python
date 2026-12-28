@@ -55,8 +55,93 @@ jobs:
           name: release-dists
           path: dist/
 
+  build-binaries:
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/ci-multi-platform.yml
+    permissions:
+      contents: read
+
+  attach-binaries:
+    needs: build-binaries
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Stage assets with platform-suffixed names
+        run: |
+          set -euxo pipefail
+          mkdir -p stage
+
+          cp artifacts/kspaceFirstOrder-cuda-linux-13.0.0/kspaceFirstOrder-CUDA \
+             stage/kspaceFirstOrder-CUDA-linux
+          cp artifacts/kspaceFirstOrder-openmp-linux-ubuntu-latest/kspaceFirstOrder-OMP \
+             stage/kspaceFirstOrder-OMP-linux
+          cp artifacts/kspaceFirstOrder-openmp-darwin-macos-latest/kspaceFirstOrder-OMP \
+             stage/kspaceFirstOrder-OMP-darwin
+          cp artifacts/kspaceFirstOrder-cuda-windows-13.0.0/kspaceFirstOrder-CUDA.exe \
+             stage/kspaceFirstOrder-CUDA-windows.exe
+          cp artifacts/kspaceFirstOrder-openmp-windows-windows-latest/kspaceFirstOrder-OMP.exe \
+             stage/kspaceFirstOrder-OMP-windows.exe
+
+          # Shared Windows runtime DLLs (HDF5/zlib/szip/MSVC CRT) appear in both
+          # backend artifact dirs. CUDA is canonical; OMP contributes FFTW/OpenMP
+          # DLLs and yields on any byte conflict.
+          copy_windows_dlls() {
+            local artifact_dir="$1"
+            local precedence="$2"
+            local found=0
+
+            case "$precedence" in
+              canonical|secondary) ;;
+              *) echo "::error::copy_windows_dlls: precedence must be 'canonical' or 'secondary', got '$precedence'"; exit 1 ;;
+            esac
+
+            for src in "$artifact_dir"/*.dll; do
+              [ -e "$src" ] || continue
+              found=1
+
+              local dest="stage/$(basename "$src")"
+              if [ -e "$dest" ]; then
+                if cmp -s "$src" "$dest"; then
+                  echo "Duplicate identical DLL: $(basename "$src")"
+                elif [ "$precedence" = "canonical" ]; then
+                  echo "::warning::DLL bytes differ: $(basename "$src") — overwriting with canonical copy from $artifact_dir"
+                  cp "$src" "$dest"
+                else
+                  echo "::warning::DLL bytes differ: $(basename "$src") — keeping canonical copy, dropping secondary from $artifact_dir"
+                fi
+              else
+                cp "$src" "$dest"
+              fi
+            done
+
+            if [ "$found" -eq 0 ]; then
+              echo "::error::No DLLs found in $artifact_dir"
+              exit 1
+            fi
+          }
+
+          copy_windows_dlls artifacts/kspaceFirstOrder-cuda-windows-13.0.0          canonical
+          copy_windows_dlls artifacts/kspaceFirstOrder-openmp-windows-windows-latest secondary
+
+          ls -la stage/
+
+      - name: Attach binaries to this GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euxo pipefail
+          gh release upload "${GITHUB_REF_NAME}" --clobber stage/*
+
   publish-pypi:
-    needs: build
+    needs: [build, attach-binaries]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     environment:

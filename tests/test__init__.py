@@ -102,5 +102,65 @@ def test_existing_non_executable_binary_is_healed(tmp_path, monkeypatch):
     assert post_mode & stat.S_IXOTH, "other exec bit not healed on cache hit"
 
 
+def test_binary_release_falls_back_before_v090():
+    import kwave
+
+    repo, tag, url = kwave.resolve_binary_release("0.7.0")
+    assert repo == "kspacefirstorder-unified"
+    assert tag == "v1.4.2"
+    assert url == "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.2/"
+    # Current master stays on the fallback until __version__ reaches 0.9.0.
+    assert kwave.BINARY_VERSION == "v1.4.2"
+    omp_urls = kwave.URL_DICT["linux"]["omp"]
+    assert omp_urls[0].startswith(url)
+
+
+def test_binary_release_uses_k_wave_python_from_v090():
+    import kwave
+
+    repo, tag, url = kwave.resolve_binary_release("0.9.0")
+    assert repo == "k-wave-python"
+    assert tag == "v0.9.0"
+    assert url == "https://github.com/waltsims/k-wave-python/releases/download/v0.9.0/"
+
+    preferred = url + "kspaceFirstOrder-OMP-linux"
+    fallback = kwave._fallback_binary_url(preferred)
+    expected_fallback = "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.2/kspaceFirstOrder-OMP-linux"
+    assert fallback == expected_fallback
+    assert kwave._download_url_candidates(preferred) == [preferred, fallback]
+    # Unified-repo URLs are already the fallback; they are not rewritten again.
+    assert kwave._fallback_binary_url(fallback) is None
+
+
+def test_download_retries_unified_release_when_kwave_asset_is_missing(tmp_path, monkeypatch):
+    import urllib.error
+
+    import kwave
+
+    monkeypatch.setattr(kwave, "BINARY_PATH", tmp_path)
+    preferred = "https://github.com/waltsims/k-wave-python/releases/download/v0.9.0/kspaceFirstOrder-OMP-linux"
+    fallback = kwave._fallback_binary_url(preferred)
+    seen = []
+
+    def fake_urlretrieve(url, dest):
+        seen.append(url)
+        if url == preferred:
+            raise urllib.error.HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+        with open(dest, "wb") as f:
+            f.write(b"fallback-binary")
+
+    monkeypatch.setattr(kwave, "urlretrieve", fake_urlretrieve)
+    monkeypatch.setattr(kwave, "URL_DICT", {kwave.PLATFORM: {"omp": [preferred]}})
+
+    kwave.download_binaries(kwave.PLATFORM, "omp")
+
+    assert seen == [preferred, fallback]
+    installed = tmp_path / "kspaceFirstOrder-OMP"
+    assert installed.read_bytes() == b"fallback-binary"
+    metadata = json.loads((tmp_path / "kspaceFirstOrder-OMP_metadata.json").read_text())
+    assert metadata["url"] == fallback
+    assert metadata["version"] == "v1.4.2"
+
+
 if __name__ == "__main__":
     pytest.main([__file__])
