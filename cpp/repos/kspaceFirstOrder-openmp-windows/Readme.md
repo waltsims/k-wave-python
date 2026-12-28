@@ -60,7 +60,7 @@ libraries. The GNU C/C++ compiler is usually part of Linux distributions and
 distributed as open source. It can be downloaded from the GNU website
 (http://gcc.gnu.org/) if necessary.
 The Intel compiler can be downloaded from the Intel website
-(https://software.intel.com/en-us/parallel-studio-xe). This package also
+(https://www.intel.com/content/www/us/en/developer/tools/oneapi/overview.html). This package also
 includes the Intel MKL (Math Kernel Library) library that contains the fast
 Fourier transform (FFT). The Intel compiler is only free for non-commercial and
 open-source use.
@@ -69,13 +69,13 @@ The code also relies on several libraries that are to be installed before
 compiling:
 
  1. HDF5 library - Mandatory I/O library, version 1.8.x,
-         https://portal.hdfgroup.org/display/support/HDF5+1.8.21,
+         https://support.hdfgroup.org/documentation/hdf5/latest/,
          or version 1.10.x.
-         https://www.hdfgroup.org/downloads/hdf5/source-code/.
+         https://www.hdfgroup.org/downloads/hdf5/.
  1. FFTW library - Optional library for FFT, version 3.3.x,
          http://www.fftw.org/.
  1. MKL library  - Optional library for FFT, version 2018 or higher
-         http://software.intel.com/en-us/intel-composer-xe/.
+         https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html.
 
 Although it is possible to use any combination of the FFT library and the 
 compiler, the best performance is observed when using the GNU compiler and FFTW,
@@ -85,11 +85,11 @@ or the Intel compiler and Intel MKL.
 ### The HDF5 library installation procedure
 
  1. Download the 64-bit HDF5 library
-    https://www.hdfgroup.org/downloads/hdf5/source-code/). Please keep in mind
+    https://www.hdfgroup.org/downloads/hdf5/). Please keep in mind
     that versions 1.10.x may not be fully compatible with older versions of
     MATLAB, especially when compression is enabled. In such a case, please
     download version 1.8.x
-    https://portal.hdfgroup.org/display/support/HDF5+1.8.21.
+    https://support.hdfgroup.org/documentation/hdf5/latest/.
 
  2. Configure the HDF5 distribution. Enable the high-level library and specify
     an installation folder by typing:
@@ -146,7 +146,7 @@ or the Intel compiler and Intel MKL.
 ### The Intel Compiler and MKL installation procedure
 
  1. Download the Intel Composer XE package for your platform
-    http://software.intel.com/en-us/intel-compilers.
+    https://www.intel.com/content/www/us/en/developer/tools/oneapi/dpc-compiler.html.
 
  2. Run the installation script and follow the procedure by typing:
     ```bash

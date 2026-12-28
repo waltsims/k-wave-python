@@ -63,7 +63,7 @@ distributions and distributed as open source. It can be downloaded from
 http://gcc.gnu.org/ if necessary.
 
 The Intel compiler can be downloaded from
-https://software.intel.com/en-us/parallel-studio-xe. The Intel compiler is only
+https://www.intel.com/content/www/us/en/developer/tools/oneapi/overview.html. The Intel compiler is only
 free for non-commercial and open-source use.
 
 The CUDA library can be downloaded from the
@@ -75,11 +75,11 @@ work with upcoming CUDA 11.0, but we cannot guarantee that.
 ### The HDF5 library installation procedure
 
  1. Download the 64-bit HDF5 library
-    https://www.hdfgroup.org/downloads/hdf5/source-code/). Please keep in mind
+    https://www.hdfgroup.org/downloads/hdf5/). Please keep in mind
     that versions 1.10.x may not be fully compatible with older versions of
     MATLAB, especially when compression is enabled. In such a case, please
     download version 1.8.x
-    https://portal.hdfgroup.org/display/support/HDF5+1.8.21.
+    https://support.hdfgroup.org/documentation/hdf5/latest/.
 
  2. Configure the HDF5 distribution. Enable the high-level library and specify
     an installation folder by typing:
