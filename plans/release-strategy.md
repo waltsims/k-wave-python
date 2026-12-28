@@ -15,14 +15,16 @@ This release strategy brings the unified solver architecture to fruition.
 | **0.6.3rc1** | Unified v1.4.2 binaries (superseded) | Pre-release that first shipped the unified v1.4.2 binaries; superseded by **0.7.0** |
 | **0.7.0** | Unified binaries + parity fixes | **Released 2026-12-28.** Unified v1.4.2 binaries, Blackwell (`sm_120`) GPU support, C++/Python backend parity and bug fixes |
 | **0.8.0** | Thermal solvers + agentic workflows + unified CLI | `bioheatExact` (#788), `kWaveDiffusion` (#789), Farid's agentic simulation workflows (#825), and a unified CLI |
-| **0.9.0** | C++/CUDA monorepo + Apple Silicon MLX GPU | Fold `kspacefirstorder-unified` into `cpp/` (#840); Apple Silicon MLX GPU backend (#790 / kspacefirstorder-unified#31) |
+| **0.9.0** | C++/CUDA monorepo + Apple Silicon MLX GPU | Fold `kspacefirstorder-unified` into `cpp/` (#840); Apple Silicon `arm64` CPU + MLX GPU backend (#790 / kspacefirstorder-unified#31) |
 | **0.10.0** | Tier 2 Features + Examples | Time-reversal, rect sensors, `sound_speed_ref`, port Tier 2 examples, GPU/CuPy validation (was 0.9.0) |
 | **0.11.0** | Axisymmetric Support | Axisymmetric solver in new API, port AS examples (was 0.10.0) |
-| **0.12.0** | Broader Darwin coverage | Universal2 Intel `x86_64` + Apple Silicon CPU/OMP binaries; distinct from Apple Silicon MLX GPU in v0.9.0 (was 0.11.0) |
 | **1.0.0** | Clean Release | Remove deprecated code. Simple, readable, fast. |
-| **2.0.0** | Native `nanobind` bindings + performance | Direct in-memory C/C++/CUDA bindings via `nanobind`; MPI, Devito, multi-GPU as demand requires |
+| **1.x** | Incremental `nanobind` + native core | `nanobind` bindings and C/C++/CUDA core porting land across 1.x dot releases |
+| **2.0.0** | Native `nanobind` bindings + performance | Completes direct in-memory C/C++/CUDA bindings via `nanobind`; MPI, Devito, multi-GPU as demand requires |
 
-Patch versions (`0.7.1`, `0.8.1`, …) are reserved for actual bugfix/hotfix releases. Planned feature work ships as minor point releases (`0.x.0`).
+Patch versions (`0.7.1`, `0.8.1`, …) are reserved for actual bugfix/hotfix releases. Planned feature work ships as minor point releases (`0.x.0`). After v1.0.0, `nanobind` bindings and C/C++/CUDA core porting can ship incrementally as 1.x releases leading into v2.0.0.
+
+Intel Mac Universal2 (`x86_64`) CPU support is dropped. macOS C++ coverage stays Apple Silicon `arm64` (CPU/OMP, plus MLX GPU in v0.9.0).
 
 ---
 
@@ -170,11 +172,11 @@ Combined release: C-order migration, example restructure, parity tests, docs cle
 - **macOS OMP** — `v1.4.1` picks up the fast-math fix ([k-wave-omp-darwin#4](https://github.com/waltsims/k-wave-omp-darwin/pull/4)) that prevents NaNs in absorbing-media simulations on arm64. ABI refresh (`libhdf5.320.dylib`) preserved from v1.4.0; closes [#661](https://github.com/waltsims/k-wave-python/issues/661).
 - **Windows OMP + CUDA** — both pinned to **v1.3.0** for this release. v1.4.x windows builds switched compiler/OpenMP/FFT/CUDA-runtime stacks but neither bundles its runtime DLLs. v1.3.0 binaries are self-contained with the Intel-era DLL bundle (shipped via `WINDOWS_DLLS` with the OMP request and used by both `.exe` files since they share `kwave/bin/windows/`). OMP DLL bundling fix landed in [kspacefirstorder-unified#14](https://github.com/waltsims/kspacefirstorder-unified/issues/14) (awaiting production validation); CUDA bundling tracked in [kspacefirstorder-unified#17](https://github.com/waltsims/kspacefirstorder-unified/issues/17). Pin was flipped in `v0.6.3rc1` and shipped in v0.7.0 after both Windows flavors were validated end-to-end.
 - **Chmod fix** — independent fix for `download_binaries` not setting the exec bit on Linux/macOS, surfaced during v0.6.2 validation on Colab ([#741](https://github.com/waltsims/k-wave-python/pull/741)).
-- **Intel Mac guard** — `kwave/__init__.py` now emits a `RuntimeWarning` and skips the darwin OMP download on `darwin` x86_64, since the v1.4.x darwin binary is arm64-only. Universal2 coverage remains tracked in v0.12.0.
+- **Intel Mac guard** — `kwave/__init__.py` now emits a `RuntimeWarning` and skips the darwin OMP download on `darwin` x86_64, since the v1.4.x darwin binary is arm64-only. Intel Mac Universal2 support is dropped; macOS C++ coverage stays Apple Silicon `arm64`.
 
 **Closes:** [#622](https://github.com/waltsims/k-wave-python/issues/622), [#656](https://github.com/waltsims/k-wave-python/issues/656), [#661](https://github.com/waltsims/k-wave-python/issues/661), [#738](https://github.com/waltsims/k-wave-python/issues/738), [#740](https://github.com/waltsims/k-wave-python/issues/740).
 
-**Out of scope:** Darwin x86_64 (Intel Mac) coverage — v1.4.x OMP-darwin is arm64-only. Tracked in v0.12.0.
+**Out of scope:** Darwin x86_64 (Intel Mac) coverage — v1.4.x OMP-darwin is arm64-only. Intel Mac Universal2 support is dropped.
 
 ---
 
@@ -239,11 +241,12 @@ kwpy run config.json --out run-001
 - Auto-attach platform binary assets (OMP for Linux/macOS arm64/Windows, CUDA for Linux/Windows `sm_75`–`sm_120`, Windows runtime DLLs) to `waltsims/k-wave-python` GitHub Releases.
 - Point `kwave/__init__.py` binary downloads at `waltsims/k-wave-python` Releases. Pure-Python wheels stay lightweight; the download fallback remains.
 
-**Apple Silicon MLX GPU:**
+**Apple Silicon `arm64` CPU + MLX GPU:**
+- Keep the existing Apple Silicon `arm64` OMP CPU binary.
 - Land [PR #790](https://github.com/waltsims/k-wave-python/pull/790) / [kspacefirstorder-unified#31](https://github.com/waltsims/kspacefirstorder-unified/pull/31): `backend="cpp"`, `device="gpu"` on Apple Silicon uses `kspaceFirstOrder-MLX`.
-- This is Apple Silicon GPU acceleration. Intel `x86_64` Mac CPU/OMP coverage is a separate milestone (v0.12.0).
+- Intel Mac Universal2 (`x86_64`) support is dropped.
 
-Long-term `nanobind` bindings and compiled-wheel packaging are documented in the Post-1.0 / v2.0.0 section below, and are out of scope for v0.9.0.
+Long-term `nanobind` bindings and compiled-wheel packaging are documented in the Post-1.0 / v2.0.0 section below. They can start landing in 1.x and are out of scope for v0.9.0.
 
 ### v0.10.0 — Tier 2 Features + Examples + GPU/CuPy Validation
 
@@ -270,23 +273,7 @@ Long-term `nanobind` bindings and compiled-wheel packaging are documented in the
 
 Shifted from v0.10.0. Axisymmetric = dimensionality reduction (3D→2D or 2D→1D). Not a separate solver — wrapper around `kspaceFirstOrder()` with radial symmetry terms added to the wave equation.
 
----
-
-### v0.12.0 — Broader Darwin coverage (Universal2 Intel + Apple Silicon CPU)
-
-Shifted from v0.11.0. **Goal:** Restore Intel Mac support for the OpenMP binary. This covers Intel `x86_64` Mac CPU/OMP binaries (Universal2: `arm64` + `x86_64`) and is distinct from Apple Silicon MLX GPU ([PR #790](https://github.com/waltsims/k-wave-python/pull/790) in v0.9.0). The v1.4.0 release shipped a Mach-O `arm64`-only OMP binary, which excludes every Intel Mac. Pre-2020 hardware is still the majority of macOS users in academic settings, and even on newer Apple Silicon machines x86_64 coverage is useful for Rosetta-only third-party stacks.
-
-**Decision: ship a universal2 binary (arm64 + x86_64) — not two separate per-arch binaries.** Doubles the file size (~300 KB → ~600 KB, negligible) and avoids a per-arch download-selection step in `kwave/__init__.py`. The build flow already runs on `macos-latest` (Apple Silicon GitHub runners); switching to a universal build is a one-line CMake change plus a `libomp` install for both arches.
-
-**Tasks:**
-1. **Build path:** Add `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` to the macOS OMP leg of the multi-platform CI in `cpp/` (after the v0.9.0 monorepo), and ensure the Homebrew install step pulls a `libomp` that has both slices (Homebrew bottles are per-arch — may need `lipo` to combine, or build OMP from source).
-2. **Verify:** `lipo -info kspaceFirstOrder-OMP` should report both `x86_64 arm64`. Smoke test on both an Apple Silicon Mac (native) and an Intel Mac (or `arch -x86_64` on AS via Rosetta).
-3. **Release:** Attach the universal OMP binary to the `waltsims/k-wave-python` GitHub Release (v0.9.0 download path) and bump `BINARY_VERSION` in `kwave/__init__.py`.
-4. **Python download path:** The existing `PLATFORM == "darwin"` branch in `kwave/__init__.py` currently skips Intel Macs. Universal2 needs that guard lifted so Intel `x86_64` downloads the CPU/OMP binary. MLX GPU selection from v0.9.0 stays Apple Silicon only.
-
-**Other Mac topics:**
-- **CUDA on macOS:** Not feasible — Apple dropped NVIDIA driver support after macOS 10.13. The `darwin/cuda` slot stays empty.
-- **Apple Silicon MLX GPU:** Ships in v0.9.0 via the C++ MLX binary ([PR #790](https://github.com/waltsims/k-wave-python/pull/790)). A Python-solver Metal / MPS path, if pursued, remains a post-1.0 performance topic.
+**macOS:** Apple Silicon `arm64` CPU/OMP stays supported, and MLX GPU ships in v0.9.0. Intel Mac Universal2 (`x86_64`) support is dropped. CUDA on macOS remains infeasible.
 
 ---
 
@@ -328,30 +315,31 @@ The v0.6.2 ship used the **bundle** approach for Windows OMP (DLLs alongside the
 
 By v1.0.0, the F→C migration from v0.6.1 should be complete. What remains:
 
-- **C++ HDF5 serialization** (`cpp_simulation.py`) — F-order + 1-based. Remains the C++ IPC path through v1.x; v2.0.0 replaces it with in-memory `nanobind` bindings.
+- **C++ HDF5 serialization** (`cpp_simulation.py`) — F-order + 1-based. Remains the default C++ IPC path at v1.0.0. `nanobind` bindings can replace it incrementally across 1.x releases, with v2.0.0 completing the cutover.
 - **MATLAB interop** (`simulate_from_dicts`) — converts F→C on input, C→F on output. Single conversion boundary.
 - **kWaveArray** — rewrite `combine_sensor_data` and `get_distributed_source_signal` to use `np.where` (0-based) and C-order.
 - **sensor.record_start_index** — require 0-based (deprecated 1-based in v0.6.1).
 
-**Principle:** Python-native (C-order, 0-based) everywhere internally. MATLAB compatibility at two explicit boundaries: (1) `simulate_from_dicts` for k-wave-cupy interop, (2) `cpp_simulation._write_hdf5` for the C++ binary until v2.0.0.
+**Principle:** Python-native (C-order, 0-based) everywhere internally. MATLAB compatibility at two explicit boundaries: (1) `simulate_from_dicts` for k-wave-cupy interop, (2) `cpp_simulation._write_hdf5` for the C++ binary until `nanobind` bindings replace that path across 1.x / v2.0.0.
 
 ---
 
 ## Post-1.0: v2.0.0 Vision (Native `nanobind` Bindings & Performance)
 
-**Goal:** Native C/C++/CUDA bindings and speed-of-light performance, confirmed as the long-term architecture after v0.7.0 (2026-12-28). Cross-referenced from [Issue #840](https://github.com/waltsims/k-wave-python/issues/840). Decisions on MPI, Devito, and multi-GPU still follow real profiling data and user demand.
+**Goal:** Native C/C++/CUDA bindings and speed-of-light performance, confirmed as the long-term architecture after v0.7.0 (2026-12-28). Cross-referenced from [Issue #840](https://github.com/waltsims/k-wave-python/issues/840). `nanobind` bindings and C/C++/CUDA core porting can roll out incrementally across 1.x dot releases leading into v2.0.0. Decisions on MPI, Devito, and multi-GPU still follow real profiling data and user demand.
 
 ### Long-term architecture
 
-v0.9.0 folds the C++/CUDA source into `cpp/` and keeps the current download-and-run binary path. v2.0.0 then changes how Python talks to that core:
+v0.9.0 folds the C++/CUDA source into `cpp/` and keeps the current download-and-run binary path. After v1.0.0, Python can start talking to that core through `nanobind` without waiting for a single v2.0.0 cutover:
 
 - **Eliminate the HDF5 file-based IPC schema** in favor of direct in-memory Python bindings using **`nanobind`** (explicitly `nanobind`, not `pybind11`).
 - **Port core simulation logic down into C/C++ and CUDA** for speed-of-light performance, while keeping a clean, minimal, human-readable architecture so academics and contributors can still read, learn from, and extend both the native core and the Python interface.
 - **Keep `kwave/` as the readable Python surface.** Native code lives beside it; the Python API stays the teaching and contribution path.
+- **Ship incrementally across 1.x.** Bindings, kernels, and fused steps can land in 1.x releases. v2.0.0 is the completed native-bindings architecture.
 
 **`nanobind` solver path:**
 
-Standalone module parallel to the native solver. Strangler fig pattern — mirrors `Simulation` class structure, replaces hot kernels one at a time:
+Standalone module parallel to the native solver. Strangler fig pattern — mirrors `Simulation` class structure, replaces hot kernels one at a time. Each step can ship in a 1.x release:
 
 1. Kernel library: Individual CUDA kernels (`spectral_diff`, `momentum_step`, `mass_step`, `eos_step`) callable from Python via `nanobind` `nb::ndarray`, zero-copy with CuPy via DLPack
 2. Fused step: Entire `step()` as single C++ method
@@ -421,9 +409,8 @@ result = kspaceFirstOrder(kgrid, medium, source, sensor,
 **v0.11.0 (axisymmetric):**
 - MATLAB reference tests for `at_circular_piston_AS`, `at_focused_bowl_AS`
 
-**v0.12.0 (Universal2 Darwin CPU/OMP):**
-- `lipo -info` reports both `x86_64` and `arm64`
-- Smoke tests on Apple Silicon (native) and Intel Mac / Rosetta
+**1.x (`nanobind` rollout):**
+- Parity tests for each `nanobind` binding or native-core slice as it lands
 
 ---
 
@@ -439,8 +426,8 @@ result = kspaceFirstOrder(kgrid, medium, source, sensor,
 8. **Then:** v0.9.0 — C++/CUDA monorepo (#840) + Apple Silicon MLX GPU (#790)
 9. **Then:** v0.10.0 — Tier 2 features + examples + GPU/CuPy validation
 10. **Then:** v0.11.0 — Axisymmetric support
-11. **Then:** v0.12.0 — Broader Darwin coverage (Universal2 Intel `x86_64` + Apple Silicon CPU/OMP)
-12. **Then:** v1.0.0 — Clean release (delete deprecated code)
-13. **Then:** v2.0.0 — Native `nanobind` C/C++/CUDA bindings and performance
+11. **Then:** v1.0.0 — Clean release (delete deprecated code)
+12. **Then:** 1.x — Incremental `nanobind` bindings and C/C++/CUDA core porting
+13. **Then:** v2.0.0 — Completed native `nanobind` C/C++/CUDA bindings and performance
 
-Patch versions (`0.7.1`, `0.8.1`, …) stay reserved for bugfix/hotfix releases.
+Patch versions (`0.7.1`, `0.8.1`, …) stay reserved for bugfix/hotfix releases. Intel Mac Universal2 support is dropped.
