@@ -1,4 +1,4 @@
-"""Tiny 2D OpenMP smoke test: backend='cpp' matches backend='python'.
+"""Tiny OpenMP smoke tests: 2D cpp vs python, plus the axisymmetric R2R path.
 
 Skipped unless KWAVE_CPP_SMOKE=1 so the default pytest matrix does not
 require the bundled C++ binary (macOS also needs Homebrew runtime libs).
@@ -16,8 +16,20 @@ from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.kspaceFirstOrder import kspaceFirstOrder
+from kwave.kspaceFirstOrderAS import kspaceFirstOrderASC
+from kwave.options.simulation_execution_options import SimulationExecutionOptions
+from kwave.options.simulation_options import SimulationOptions, SimulationType
 
 pytestmark = pytest.mark.skipif(os.environ.get("KWAVE_CPP_SMOKE") != "1", reason="set KWAVE_CPP_SMOKE=1 to run the C++ OpenMP smoke test")
+
+_VELOCITY_KEYS = ("ux", "uy", "ux_non_staggered", "uy_non_staggered")
+
+
+def _assert_nonzero_velocity(data, keys=_VELOCITY_KEYS):
+    for key in keys:
+        field = np.asarray(data[key])
+        assert np.isfinite(field).all()
+        assert np.max(np.abs(field)) > 0
 
 
 @pytest.mark.skipif(kwave.PLATFORM == "darwin" and kwave._darwin_unsupported, reason="macOS C++ binary is Apple Silicon only")
@@ -28,7 +40,7 @@ def test_cpp_omp_matches_python_backend():
     source = kSource()
     source.p0 = np.zeros((n, n))
     source.p0[n // 2, n // 2] = 1.0
-    sensor = kSensor(mask=np.ones((n, n), dtype=bool), record=["p", "u"])
+    sensor = kSensor(mask=np.ones((n, n), dtype=bool), record=["p", "u", "u_non_staggered"])
     medium = kWaveMedium(sound_speed=1500.0)
     kwargs = dict(pml_size=4, pml_inside=True, smooth_p0=False, quiet=True)
 
@@ -37,7 +49,34 @@ def test_cpp_omp_matches_python_backend():
 
     assert np.isfinite(cpp["p"]).all()
     np.testing.assert_allclose(cpp["p"], python["p"], rtol=1e-4, atol=1e-5)
-    # v1.4.2 macOS/Windows OMP returned all-zero u_non_staggered; v1.4.3 must not.
+    # v1.4.2 macOS/Windows OMP returned all-zero non-staggered velocity; v1.4.3 must not.
+    _assert_nonzero_velocity(cpp)
+
+
+@pytest.mark.skipif(kwave.PLATFORM == "darwin" and kwave._darwin_unsupported, reason="macOS C++ binary is Apple Silicon only")
+def test_cpp_omp_axisymmetric():
+    # 64x32 is the smallest grid whose axisymmetric optimal PML still fits.
+    # v1.4.2 macOS aborted here: "Cannot create plan 1D real-to-real FFT of kind 5 in y".
+    nx, ny, dx = 64, 32, 1e-4
+    kgrid = kWaveGrid((nx, ny), (dx, dx))
+    kgrid.makeTime(1500)
+    kgrid.setTime(8, float(kgrid.dt))
+    source = kSource()
+    source.p0 = np.zeros((nx, ny))
+    source.p0[nx // 2, 0] = 1.0
+    mask = np.zeros((nx, ny), dtype=bool)
+    mask[nx // 2, :] = True
+    sensor = kSensor(mask=mask, record=["p", "u", "u_non_staggered"])
+    options = SimulationOptions(simulation_type=SimulationType.AXISYMMETRIC, pml_inside=True, smooth_p0=False, save_to_disk=True)
+    execution = SimulationExecutionOptions(is_gpu_simulation=False, show_sim_log=False)
+
+    out = kspaceFirstOrderASC(kgrid, source, sensor, kWaveMedium(sound_speed=1500.0, density=1000.0), options, execution)
+
+    assert int(out["axisymmetric_flag"]) == 1
+    assert np.isfinite(out["p"]).all()
+    assert np.max(np.abs(out["p"])) > 0
     for key in ("ux", "uy"):
-        assert np.isfinite(cpp[key]).all()
-        assert np.max(np.abs(cpp[key])) > 0
+        assert np.isfinite(out[key]).all()
+    # Non-staggered radial velocity is the field that went to zero on v1.4.2 macOS/Windows.
+    _assert_nonzero_velocity(out, ("uy_non_staggered",))
+    assert np.isfinite(out["ux_non_staggered"]).all()

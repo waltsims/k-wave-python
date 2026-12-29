@@ -4,10 +4,29 @@ on: [push, pull_request]
 
 jobs:
   omp-smoke:
+    name: omp-smoke (${{ matrix.os }}, ${{ matrix.binary_version }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        include:
+          - os: ubuntu-latest
+            binary_version: v1.4.3
+            expect_fail: false
+          - os: macos-15
+            binary_version: v1.4.3
+            expect_fail: false
+          - os: windows-latest
+            binary_version: v1.4.3
+            expect_fail: false
+          # v1.4.2 macOS/Windows OMP returned all-zero u_non_staggered; macOS also
+          # aborted the axisymmetric R2R path. These legs pass only if the smoke
+          # test fails, so the regression stays guarded. Linux GCC was unaffected.
+          - os: macos-15
+            binary_version: v1.4.2
+            expect_fail: true
+          - os: windows-latest
+            binary_version: v1.4.2
+            expect_fail: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -34,9 +53,50 @@ jobs:
       - name: Install macOS runtime libraries
         if: runner.os == 'macOS'
         run: brew install fftw hdf5 zlib libomp
+      - name: Pin C++ binary version
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("kwave/__init__.py")
+          text = path.read_text()
+          old = 'BINARY_VERSION = "v1.4.3"'
+          new = 'BINARY_VERSION = "${{ matrix.binary_version }}"'
+          if old not in text:
+              raise SystemExit(f"could not find {old}")
+          path.write_text(text.replace(old, new, 1))
+          PY
       - name: Install package
-        run: pip install '.[test]'
+        run: pip install -e '.[test]'
+      - name: Download binaries and check version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import kwave
+          name = "kspaceFirstOrder-OMP.exe" if kwave.PLATFORM == "windows" else "kspaceFirstOrder-OMP"
+          meta = json.loads((kwave.BINARY_PATH / f"{name}_metadata.json").read_text())
+          expected = "${{ matrix.binary_version }}"
+          assert meta["version"] == expected, meta
+          print(f"using {name} {meta['version']} from {meta['url']}")
+          PY
       - name: Run OpenMP smoke test
         env:
           KWAVE_CPP_SMOKE: "1"
-        run: pytest tests/test_cpp_omp_smoke.py
+          EXPECT_FAIL: ${{ matrix.expect_fail }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          rc = subprocess.call([sys.executable, "-m", "pytest", "tests/test_cpp_omp_smoke.py"])
+          expect_fail = os.environ.get("EXPECT_FAIL", "false").lower() == "true"
+          if expect_fail:
+              if rc == 0:
+                  raise SystemExit("expected the v1.4.2 OpenMP smoke test to fail")
+              print("v1.4.2 OpenMP smoke test failed as expected")
+              raise SystemExit(0)
+          raise SystemExit(rc)
+          PY
