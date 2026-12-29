@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgomp1
-          # The v1.4.2 Linux OMP binary links HDF5 1.10 (libhdf5_serial.so.103).
+          # The Linux OMP binary links HDF5 1.10 (libhdf5_serial.so.103).
           if apt-cache show libhdf5-103-1t64 >/dev/null 2>&1; then
             sudo apt-get install -y libhdf5-103-1t64 libhdf5-hl-100t64
           elif apt-cache show libhdf5-103-1 >/dev/null 2>&1; then

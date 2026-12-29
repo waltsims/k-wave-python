@@ -28,7 +28,7 @@ def test_cpp_omp_matches_python_backend():
     source = kSource()
     source.p0 = np.zeros((n, n))
     source.p0[n // 2, n // 2] = 1.0
-    sensor = kSensor(mask=np.ones((n, n), dtype=bool))
+    sensor = kSensor(mask=np.ones((n, n), dtype=bool), record=["p", "u"])
     medium = kWaveMedium(sound_speed=1500.0)
     kwargs = dict(pml_size=4, pml_inside=True, smooth_p0=False, quiet=True)
 
@@ -37,3 +37,7 @@ def test_cpp_omp_matches_python_backend():
 
     assert np.isfinite(cpp["p"]).all()
     np.testing.assert_allclose(cpp["p"], python["p"], rtol=1e-4, atol=1e-5)
+    # v1.4.2 macOS/Windows OMP returned all-zero u_non_staggered; v1.4.3 must not.
+    for key in ("ux", "uy"):
+        assert np.isfinite(cpp[key]).all()
+        assert np.max(np.abs(cpp[key])) > 0
