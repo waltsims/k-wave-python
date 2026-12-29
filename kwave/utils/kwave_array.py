@@ -7,14 +7,13 @@ from typing import Optional
 import numpy as np
 import numpy.linalg as linalg
 from numpy import arcsin, array, cos, pi, size
+from scipy.sparse import csr_matrix
 
 from kwave.data import Vector
 from kwave.kgrid import kWaveGrid
-from kwave.utils.conversion import tol_star
 from kwave.utils.interp import get_delta_bli
 from kwave.utils.mapgen import make_cart_arc, make_cart_bowl, make_cart_disc, make_cart_rect, make_cart_spherical_segment, trim_cart_points
 from kwave.utils.math import make_affine, sinc
-from kwave.utils.matlab import matlab_assign, matlab_find, matlab_mask
 
 _DEFAULT_ORDER = object()  # sentinel for detecting implicit default order="F"
 
@@ -529,6 +528,12 @@ class kWaveArray(object):
         return vec[:-1]
 
     def get_off_grid_points(self, kgrid, element_num, mask_only):
+        integration_points, scale = self._element_points_and_scale(kgrid, element_num)
+        if mask_only:
+            return self._element_bli_fields(kgrid, integration_points, scale, mask_only=True)[0]
+        return self._element_bli_fields(kgrid, integration_points, scale)[1]
+
+    def _element_points_and_scale(self, kgrid, element_num):
         # check the array has elements
         self.check_for_elements()
 
@@ -652,47 +657,36 @@ class kWaveArray(object):
 
         # recompute actual number of points
         m_integration = integration_points.shape[1]
+        return integration_points, m_grid / m_integration
 
-        # compute scaling factor
-        scale = m_grid / m_integration
-
+    def _element_bli_fields(self, kgrid, integration_points, scale, mask_only=False):
+        """Band-limited mask and weights for one element's integration points."""
         if self.axisymmetric:
-            # create new expanded grid
+            # Mirror the grid in y so sources near y = 0 still see a symmetric neighbourhood.
             kgrid_expanded = kWaveGrid(Vector([kgrid.Nx, 2 * kgrid.Ny]), Vector([kgrid.dx, kgrid.dy]))
-
-            # remove integration points which are outside grid
             integration_points = trim_cart_points(kgrid_expanded, integration_points)
-
-            # calculate grid weights from BLIs centered on the integration points
-            grid_weights = off_grid_points(
+            mask, grid_weights = _off_grid_mask_and_weights(
                 kgrid_expanded,
                 integration_points,
                 scale,
                 bli_tolerance=self.bli_tolerance,
                 bli_type=self.bli_type,
-                mask_only=mask_only,
                 single_precision=self.single_precision,
-            )
-
-            # keep points in the positive y domain
-            grid_weights = grid_weights[:, kgrid.Ny :]
-
-        else:
-            # remove integration points which are outside grid
-            integration_points = trim_cart_points(kgrid, integration_points)
-
-            # calculate grid weights from BLIs centered on the integration points
-            grid_weights = off_grid_points(
-                kgrid,
-                integration_points,
-                scale,
-                bli_tolerance=self.bli_tolerance,
-                bli_type=self.bli_type,
                 mask_only=mask_only,
-                single_precision=self.single_precision,
             )
+            weights = None if grid_weights is None else grid_weights[:, kgrid.Ny :]
+            return mask[:, kgrid.Ny :], weights
 
-        return grid_weights
+        integration_points = trim_cart_points(kgrid, integration_points)
+        return _off_grid_mask_and_weights(
+            kgrid,
+            integration_points,
+            scale,
+            bli_tolerance=self.bli_tolerance,
+            bli_type=self.bli_type,
+            single_precision=self.single_precision,
+            mask_only=mask_only,
+        )
 
     def get_distributed_source_signal(self, kgrid, source_signal, *, order=_DEFAULT_ORDER):
         """Distribute per-element source signals onto grid source points.
@@ -716,7 +710,7 @@ class kWaveArray(object):
         start_time = time.time()
         self.check_for_elements()
 
-        mask = self.get_array_binary_mask(kgrid)
+        mask, element_coo = self._array_mask_and_coo(kgrid)
         mask_ind = np.where(mask.ravel(order=order) != 0)[0]
         num_source_points = int(np.sum(mask))
 
@@ -741,15 +735,11 @@ class kWaveArray(object):
             f"approximate size of source matrix: {str(sz_bytes)} {prefixes[sz_ind]} B ( {data_type} precision)",
         )
 
-        source_signal = source_signal.astype(data_type)
+        source_signal = source_signal.astype(data_type)[: self.number_elements]
 
-        distributed_source_signal = np.zeros((num_source_points, Nt), dtype=data_type)
-
-        for ind in range(self.number_elements):
-            weights_flat = np.asarray(self.get_element_grid_weights(kgrid, ind)).ravel(order=order)
-            element_mask_ind = np.where(weights_flat != 0)[0]
-            local_ind = np.isin(mask_ind, element_mask_ind)
-            distributed_source_signal[local_ind] += weights_flat[element_mask_ind, None] * source_signal[ind, :][None, :]
+        # One BLI evaluation per element supplies both the mask and the weights.
+        weight_matrix = self._weight_matrix_from_coo(element_coo, mask, mask_ind, order)
+        distributed_source_signal = weight_matrix @ source_signal
 
         end_time = time.time()
         logging.log(logging.INFO, f"total computation time : {end_time - start_time:.2f} s")
@@ -776,22 +766,80 @@ class kWaveArray(object):
 
         self.check_for_elements()
 
-        mask = self.get_array_binary_mask(kgrid)
+        mask, element_coo = self._array_mask_and_coo(kgrid)
         mask_ind = np.where(mask.ravel(order=order) != 0)[0]
 
-        Nt = np.shape(sensor_data)[1]
-        combined_sensor_data = np.zeros((self.number_elements, Nt))
+        weight_matrix = self._weight_matrix_from_coo(element_coo, mask, mask_ind, order)
+        combined_sensor_data = weight_matrix.T @ sensor_data
 
+        # Convert the weighted sum back to a spatial average over the element.
         for element_num in range(self.number_elements):
-            weights_flat = np.asarray(self.get_element_grid_weights(kgrid, element_num)).ravel(order=order)
-            element_mask_ind = np.where(weights_flat != 0)[0]
-            local_ind = np.isin(mask_ind, element_mask_ind)
-
-            combined_sensor_data[element_num, :] = np.sum(sensor_data[local_ind] * weights_flat[element_mask_ind, None], axis=0)
             m_grid = self.elements[element_num].measure / (kgrid.dx) ** (self.elements[element_num].dim)
             combined_sensor_data[element_num, :] /= m_grid
 
         return combined_sensor_data
+
+    def _array_mask_and_coo(self, kgrid):
+        """Binary array mask and per-element sparse BLI weights from one pass each."""
+        mask = np.squeeze(np.zeros((kgrid.Nx, kgrid.Ny, max(kgrid.Nz, 1)), dtype=bool))
+        element_coo = []
+        for element_num in range(self.number_elements):
+            element_mask, flat_idx, values = self._element_bli_coo(kgrid, element_num)
+            mask = np.bitwise_or(np.squeeze(mask), element_mask)
+            element_coo.append((flat_idx, values))
+        return mask, element_coo
+
+    def _element_bli_coo(self, kgrid, element_num):
+        """Sparse F-order weights for one element, plus its binary mask."""
+        integration_points, scale = self._element_points_and_scale(kgrid, element_num)
+        if self.axisymmetric:
+            kgrid_expanded = kWaveGrid(Vector([kgrid.Nx, 2 * kgrid.Ny]), Vector([kgrid.dx, kgrid.dy]))
+            integration_points = trim_cart_points(kgrid_expanded, integration_points)
+            mask, flat_idx, values = _off_grid_coo(
+                kgrid_expanded,
+                integration_points,
+                scale,
+                bli_tolerance=self.bli_tolerance,
+                bli_type=self.bli_type,
+                single_precision=self.single_precision,
+            )
+            return _crop_axisymmetric_coo(mask, flat_idx, values, kgrid)
+
+        integration_points = trim_cart_points(kgrid, integration_points)
+        return _off_grid_coo(
+            kgrid,
+            integration_points,
+            scale,
+            bli_tolerance=self.bli_tolerance,
+            bli_type=self.bli_type,
+            single_precision=self.single_precision,
+        )
+
+    def _weight_matrix_from_coo(self, element_coo, mask, mask_ind, order):
+        """Sparse map from element signals to flattened mask points.
+
+        Rows follow ``mask_ind`` (the array mask raveled in ``order``). Columns
+        are elements.
+        """
+        n_mask = len(mask_ind)
+        n_elements = len(element_coo)
+        rows, cols, data = [], [], []
+        shape = mask.shape
+        for element_num, (flat_f, values) in enumerate(element_coo):
+            if order == "F":
+                flat = flat_f
+            else:
+                flat = np.ravel_multi_index(np.unravel_index(flat_f, shape, order="F"), shape, order=order)
+            nz = values != 0
+            rows.append(np.searchsorted(mask_ind, flat[nz]))
+            cols.append(np.full(int(nz.sum()), element_num, dtype=int))
+            data.append(values[nz])
+        if not data or sum(len(v) for v in data) == 0:
+            return csr_matrix((n_mask, n_elements))
+        return csr_matrix(
+            (np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
+            shape=(n_mask, n_elements),
+        )
 
     def set_array_position(self, translation, rotation):
         """Set the array position using translation and rotation.
@@ -837,8 +885,34 @@ def off_grid_points(
     debug=False,
     display_wait_bar=False,
 ):
-    wait_bar_update_freq = 100
+    if not isinstance(mask_only, bool):
+        raise ValueError("Optional input 'mask_only' must be Boolean.")
+    mask, weights = _off_grid_mask_and_weights(
+        kgrid,
+        points,
+        scale,
+        bli_tolerance=bli_tolerance,
+        bli_type=bli_type,
+        single_precision=single_precision,
+        debug=debug,
+        display_wait_bar=display_wait_bar,
+        mask_only=mask_only,
+    )
+    return mask if mask_only else weights
 
+
+def _off_grid_mask_and_weights(
+    kgrid,
+    points,
+    scale=1,
+    bli_tolerance=0.1,
+    bli_type="sinc",
+    single_precision=False,
+    debug=False,
+    display_wait_bar=False,
+    mask_only=False,
+):
+    """Return the BLI occupancy mask and the accumulated interpolation weights."""
     # check dimensions of points input
     if points.shape[0] != kgrid.dim:
         raise ValueError("Input points must be given as matrix with dimensions num_dims x num_points.")
@@ -858,8 +932,6 @@ def off_grid_points(
         raise ValueError("bli_tolerance should be a real scalar value between 0 and 1.")
     if bli_type not in ["sinc", "exact"]:
         raise ValueError("Optional input 'bli_type' must be either 'sinc' or 'exact'.")
-    if not isinstance(mask_only, bool):
-        raise ValueError("Optional input 'mask_only' must be Boolean.")
     if not isinstance(single_precision, bool):
         raise ValueError("Optional input 'single_precision' must be Boolean.")
     if not isinstance(display_wait_bar, bool):
@@ -869,141 +941,218 @@ def off_grid_points(
     if bli_type == "exact":
         bli_tolerance = 0
 
-    # extract grid vectors (to avoid recomputing them below)
-    x_vec = kgrid.x_vec
-    y_vec = kgrid.y_vec
-    z_vec = kgrid.z_vec
+    weight_type = np.float32 if single_precision else np.float64
+    grid_shape = _grid_shape(kgrid)
+    mask = np.zeros(grid_shape, dtype=bool)
+    weights = np.zeros(grid_shape, dtype=weight_type)
 
-    # preallocate some variables for speed
-    if bli_tolerance == 0:
-        pi_on_dx = np.pi / kgrid.dx
-        pi_on_dy = np.pi / kgrid.dy
-        pi_on_dz = np.pi / kgrid.dz
-    else:
-        scalar_dxyz = True
-        pi_on_dxyz = np.pi / kgrid.dx
-        if kgrid.dim == 2:
-            if kgrid.dx != kgrid.dy:
-                scalar_dxyz = False
-                pi_on_dxyz = np.pi / np.array([kgrid.dx, kgrid.dy])
-        elif kgrid.dim == 3:
-            if not (kgrid.dx == kgrid.dy and kgrid.dx == kgrid.dz):
-                scalar_dxyz = False
-                pi_on_dxyz = np.pi / np.array([kgrid.dx, kgrid.dy, kgrid.dz])
-
-    # initialise the source mask
-    if mask_only:
-        mask_type = bool
-    elif single_precision:
-        mask_type = np.float32
-    else:
-        mask_type = np.float64
-
-    if kgrid.dim == 1:
-        mask = np.zeros((kgrid.Nx, 1), dtype=mask_type)
-    elif kgrid.dim == 2:
-        mask = np.zeros((kgrid.Nx, kgrid.Ny), dtype=mask_type)
-    elif kgrid.dim == 3:
-        mask = np.zeros((kgrid.Nx, kgrid.Ny, kgrid.Nz), dtype=mask_type)
-
-    # display wait bar
     if display_wait_bar:
         import tqdm
 
         tqdm.tqdm(total=100, desc="Computing off-grid source mask...")
 
-    # add to the overall mask using contributions from each source point
-    for point_ind in range(num_points):
-        # extract a single point
-        point = points[:, point_ind]
+    if bli_tolerance == 0:
+        # Full-grid BLI: every voxel is in the mask once any source point exists.
+        if num_points:
+            mask[...] = True
+        if mask_only:
+            return mask, None
+        weights = _full_grid_bli(kgrid, points, scale, bli_type, weights)
+        return mask, weights
 
-        # convert to the computational coordinate if the physical coordinate is
-        # sampled nonuniformly
+    flat_idx, values, occupied = _star_bli_coo(kgrid, points, scale, bli_tolerance, weights.dtype, compute_weights=not mask_only)
+    if mask_only:
+        occupied_mask = np.zeros(int(np.prod(mask.shape)), dtype=bool)
+        occupied_mask[occupied] = True
+        return occupied_mask.reshape(mask.shape, order="F"), None
+    mask, weights = _densify_bli(kgrid, flat_idx, values, occupied, weights.dtype)
+    if display_wait_bar:
+        tqdm.update(100)
+    return mask, weights
+
+
+def _off_grid_coo(kgrid, points, scale, bli_tolerance, bli_type, single_precision):
+    """Sparse BLI weights: occupancy mask, F-order indices, and values."""
+    if bli_type == "exact":
+        mask, weights = _off_grid_mask_and_weights(
+            kgrid, points, scale, bli_tolerance=bli_tolerance, bli_type=bli_type, single_precision=single_precision
+        )
+        flat_idx = np.flatnonzero(np.ravel(mask, order="F"))
+        return mask, flat_idx, np.ravel(weights, order="F")[flat_idx]
+
+    if np.isscalar(scale):
+        scale = scale * np.ones(points.shape[1])
+    dtype = np.float32 if single_precision else np.float64
+    flat_idx, values, occupied = _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype)
+    mask, _ = _densify_bli(kgrid, flat_idx, values, occupied, dtype)
+    return mask, flat_idx, values
+
+
+def _crop_axisymmetric_coo(mask, flat_idx, values, kgrid):
+    """Keep the y >= 0 half of an expanded axisymmetric BLI."""
+    nx = kgrid.Nx
+    y_idx = flat_idx // nx
+    keep = y_idx >= kgrid.Ny
+    flat_crop = (flat_idx[keep] % nx) + nx * (y_idx[keep] - kgrid.Ny)
+    return mask[:, kgrid.Ny :], flat_crop, values[keep]
+
+
+def _densify_bli(kgrid, flat_idx, values, occupied, dtype):
+    shape = _grid_shape(kgrid)
+    weights = np.zeros(int(np.prod(shape)), dtype=dtype)
+    mask = np.zeros(int(np.prod(shape)), dtype=bool)
+    weights[flat_idx] = values
+    mask[occupied] = True
+    return mask.reshape(shape, order="F"), weights.reshape(shape, order="F")
+
+
+def _sum_duplicate_indices(flat, values):
+    if flat.size == 0:
+        return flat, values
+    order = np.argsort(flat, kind="mergesort")
+    flat = flat[order]
+    values = values[order]
+    breaks = np.flatnonzero(np.concatenate(([True], flat[1:] != flat[:-1])))
+    return flat[breaks], np.add.reduceat(values, breaks)
+
+
+def _grid_shape(kgrid):
+    if kgrid.dim == 1:
+        return (kgrid.Nx, 1)
+    if kgrid.dim == 2:
+        return (kgrid.Nx, kgrid.Ny)
+    return (kgrid.Nx, kgrid.Ny, kgrid.Nz)
+
+
+def _full_grid_bli(kgrid, points, scale, bli_type, weights):
+    """Sum a separable BLI over the whole grid for each source point."""
+    x_vec = kgrid.x_vec
+    y_vec = kgrid.y_vec
+    z_vec = kgrid.z_vec
+    pi_on_dx = np.pi / kgrid.dx
+    pi_on_dy = np.pi / kgrid.dy
+    pi_on_dz = np.pi / kgrid.dz
+
+    for point_ind in range(points.shape[1]):
+        point = points[:, point_ind]
         if kgrid.nonuniform:
             point, BLIscale = mapPoint(kgrid, point)  # noqa: F821
 
-        if bli_tolerance == 0:
-            if mask_only:
-                mask = np.ones(mask.shape, dtype=bool)
-                return mask
+        if kgrid.dim == 1:
+            if bli_type == "sinc":
+                weights = weights + scale[point_ind] * sinc(pi_on_dx * (x_vec - point[0]))
             else:
-                if kgrid.dim == 1:
-                    if bli_type == "sinc":
-                        mask = mask + scale[point_ind] * sinc(pi_on_dx * (x_vec - point[0]))
-                    elif bli_type == "exact":
-                        mask = mask + scale[point_ind] * get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
-
-                elif kgrid.dim == 2:
-                    if bli_type == "sinc":
-                        mask_t_x = sinc(pi_on_dx * (x_vec - point[0]))
-                        mask_t_y = sinc(pi_on_dy * (y_vec - point[1]))
-                    elif bli_type == "exact":
-                        mask_t_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
-                        mask_t_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
-
-                    mask = mask + scale[point_ind] * (mask_t_x @ mask_t_y.T)
-
-                elif kgrid.dim == 3:
-                    if bli_type == "sinc":
-                        mask_t_x = sinc(pi_on_dx * (x_vec - point[0]))
-                        mask_t_y = sinc(pi_on_dy * (y_vec - point[1]))
-                        mask_t_z = sinc(pi_on_dz * (z_vec - point[2]))
-                    elif bli_type == "exact":
-                        mask_t_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
-                        mask_t_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
-                        mask_t_z = get_delta_bli(kgrid.Nz, kgrid.dz, z_vec, point[2])
-
-                    mask = mask + scale[point_ind] * np.reshape(
-                        np.kron(mask_t_y @ mask_t_z.T, mask_t_x),
-                        [kgrid.Nx, kgrid.Ny, kgrid.Nz],
-                    )
-
+                weights = weights + scale[point_ind] * get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
+        elif kgrid.dim == 2:
+            if bli_type == "sinc":
+                bli_x = sinc(pi_on_dx * (x_vec - point[0]))
+                bli_y = sinc(pi_on_dy * (y_vec - point[1]))
+            else:
+                bli_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
+                bli_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
+            weights = weights + scale[point_ind] * (bli_x @ bli_y.T)
         else:
-            # create an array of neighbouring grid points for BLI evaluation
-            if kgrid.dim == 1:
-                ind, is_, _, _ = tol_star(bli_tolerance, kgrid, point, debug)
-                xs = x_vec[is_]
-                xyz = xs
-            elif kgrid.dim == 2:
-                ind, is_, js, _ = tol_star(bli_tolerance, kgrid, point, debug)
-                xs = x_vec[is_]
-                ys = y_vec[js]
-                xyz = np.array([xs, ys]).squeeze().T
-            elif kgrid.dim == 3:
-                ind, is_, js, ks = tol_star(bli_tolerance, kgrid, point, debug)
-                xs = x_vec[is_.astype(int)].squeeze(axis=-1)
-                ys = y_vec[js.astype(int)].squeeze(axis=-1)
-                zs = z_vec[ks.astype(int)].squeeze(axis=-1)
-                xyz = np.array([xs, ys, zs]).T
-
-            ind = ind.astype(int)
-
-            if mask_only:
-                # add current points to the mask
-                mask = matlab_assign(mask, ind - 1, True)
+            if bli_type == "sinc":
+                bli_x = sinc(pi_on_dx * (x_vec - point[0]))
+                bli_y = sinc(pi_on_dy * (y_vec - point[1]))
+                bli_z = sinc(pi_on_dz * (z_vec - point[2]))
             else:
-                # evaluate a BLI centered on point at grid nodes XYZ
-                if scalar_dxyz:
-                    if single_precision:
-                        mask_t = sinc(pi_on_dxyz * (xyz - point.T))
-                    else:
-                        mask_t = sinc(pi_on_dxyz * (xyz - point.T))
-                else:
-                    if single_precision:
-                        mask_t = sinc(pi_on_dxyz * (xyz - point.T))
-                    else:
-                        mask_t = sinc(pi_on_dxyz * (xyz - point.T))
-                current_mask_t = np.prod(np.atleast_2d(mask_t), axis=1)
+                bli_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
+                bli_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
+                bli_z = get_delta_bli(kgrid.Nz, kgrid.dz, z_vec, point[2])
+            weights = weights + scale[point_ind] * np.reshape(
+                np.kron(bli_y @ bli_z.T, bli_x),
+                [kgrid.Nx, kgrid.Ny, kgrid.Nz],
+            )
+    return weights
 
-                # apply scaling for non-uniform grid
-                if kgrid.nonuniform:
-                    current_mask_t = mask_t * BLIscale
 
-                updated_mask_value = matlab_mask(mask, ind - 1).squeeze(axis=-1) + scale[point_ind] * current_mask_t
-                # add this contribution to the overall source mask
-                mask = matlab_assign(mask, ind - 1, updated_mask_value)
+def _star_offsets(dim, bli_tolerance):
+    """Integer offsets of the band-limited interpolation star.
 
-        # update the waitbar
-        if display_wait_bar and (point_ind % wait_bar_update_freq == 0):
-            tqdm.update(wait_bar_update_freq)
-    return mask
+    Neighbours with |i j| (2D) or |i j k| (3D) above ceil(1 / (pi * tolerance))
+    are dropped, matching the truncated sinc support used by k-Wave.
+    """
+    decay = int(np.ceil(1 / (np.pi * bli_tolerance)))
+    axis = np.arange(-decay, decay + 1)
+    if dim == 1:
+        return (axis,)
+    if dim == 2:
+        ii, jj = np.meshgrid(axis, axis, indexing="ij")
+        keep = np.abs(ii * jj) <= decay
+        return ii[keep], jj[keep]
+    ii, jj, kk = np.meshgrid(axis, axis, axis, indexing="ij")
+    keep = np.abs(ii * jj * kk) <= decay
+    return ii[keep], jj[keep], kk[keep]
+
+
+def _nearest_grid_index(grid_vec, coords):
+    """Index of the nearest grid coordinate; ties keep the lower index."""
+    grid_vec = np.asarray(grid_vec).ravel()
+    return np.abs(grid_vec[None, :] - np.asarray(coords)[:, None]).argmin(axis=1)
+
+
+def _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype, compute_weights=True):
+    """Sparse truncated-sinc weights for every integration point.
+
+    For each point the BLI is the product of 1D sincs along each axis. Samples
+    that land on a grid line drop the off-line neighbours, whose sinc is zero.
+    Contributions that share a voxel are summed after the point loop.
+    """
+    dim = kgrid.dim
+    offsets = _star_offsets(dim, bli_tolerance)
+    grid_vecs = [np.asarray(kgrid.x_vec).ravel()]
+    spacings = [kgrid.dx]
+    sizes = [kgrid.Nx]
+    if dim > 1:
+        grid_vecs.append(np.asarray(kgrid.y_vec).ravel())
+        spacings.append(kgrid.dy)
+        sizes.append(kgrid.Ny)
+    if dim > 2:
+        grid_vecs.append(np.asarray(kgrid.z_vec).ravel())
+        spacings.append(kgrid.dz)
+        sizes.append(kgrid.Nz)
+
+    # On-grid test uses dx in every direction, matching the original k-Wave rule.
+    ongrid_threshold = kgrid.dx * 1e-3
+    nearest = [_nearest_grid_index(grid_vecs[d], points[d]) for d in range(dim)]
+    on_grid = [np.abs(grid_vecs[d][nearest[d]] - points[d]) < ongrid_threshold for d in range(dim)]
+
+    flats, contribs = [], []
+    chunk = 1024
+    n_points = points.shape[1]
+    for start in range(0, n_points, chunk):
+        stop = min(start + chunk, n_points)
+        index = []
+        valid = None
+        bli = np.ones((stop - start, offsets[0].size)) if compute_weights else None
+        for d in range(dim):
+            idx = nearest[d][start:stop, None] + offsets[d][None, :]
+            inside = (idx >= 0) & (idx < sizes[d])
+            # Collapse the star on axes where the source sits on a grid line.
+            inside &= (~on_grid[d][start:stop, None]) | (offsets[d][None, :] == 0)
+            valid = inside if valid is None else (valid & inside)
+            idx_safe = np.clip(idx, 0, sizes[d] - 1)
+            if compute_weights:
+                delta = grid_vecs[d][idx_safe] - points[d, start:stop, None]
+                bli *= sinc(np.pi / spacings[d] * delta)
+            index.append(idx_safe)
+
+        flat = index[0]
+        stride = sizes[0]
+        for d in range(1, dim):
+            flat = flat + stride * index[d]
+            stride *= sizes[d]
+
+        flats.append(flat[valid])
+        if compute_weights:
+            contribs.append((scale[start:stop, None] * bli)[valid])
+
+    if not flats:
+        empty = np.array([], dtype=int)
+        return empty, np.array([], dtype=dtype), empty
+    occupied = np.unique(np.concatenate(flats))
+    if not compute_weights:
+        return occupied, np.array([], dtype=dtype), occupied
+    _, values = _sum_duplicate_indices(np.concatenate(flats), np.concatenate(contribs).astype(dtype, copy=False))
+    return occupied, values, occupied
