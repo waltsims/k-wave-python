@@ -11,7 +11,6 @@ from scipy.sparse import csr_matrix
 
 from kwave.data import Vector
 from kwave.kgrid import kWaveGrid
-from kwave.utils.conversion import fortran_flat_index, grid_coords, grid_shape, nearest_grid_index, reorder_flat_index
 from kwave.utils.interp import get_delta_bli
 from kwave.utils.mapgen import make_cart_arc, make_cart_bowl, make_cart_disc, make_cart_rect, make_cart_spherical_segment, trim_cart_points
 from kwave.utils.math import make_affine, sinc
@@ -693,7 +692,7 @@ class kWaveArray(object):
         start_time = time.time()
         self.check_for_elements()
 
-        mask = np.zeros(grid_shape(kgrid), dtype=bool)
+        mask = np.zeros(kgrid.k.shape, dtype=bool)
         element_bli = []
         for element_num in range(self.number_elements):
             element_mask, flat_idx, values = self._element_bli(kgrid, element_num)
@@ -751,7 +750,7 @@ class kWaveArray(object):
 
         self.check_for_elements()
 
-        mask = np.zeros(grid_shape(kgrid), dtype=bool)
+        mask = np.zeros(kgrid.k.shape, dtype=bool)
         element_bli = []
         for element_num in range(self.number_elements):
             element_mask, flat_idx, values = self._element_bli(kgrid, element_num)
@@ -772,7 +771,9 @@ class kWaveArray(object):
         """
         rows, cols, data = [], [], []
         for element_num, (flat_f, values) in enumerate(element_bli):
-            flat = reorder_flat_index(flat_f, mask.shape, order)
+            flat = (
+                flat_f if order == "F" else np.ravel_multi_index(np.unravel_index(flat_f, mask.shape, order="F"), mask.shape, order=order)
+            )
             nz = values != 0
             rows.append(np.searchsorted(mask_ind, flat[nz]))
             cols.append(np.full(int(nz.sum()), element_num, dtype=int))
@@ -890,7 +891,7 @@ def _bli_inputs(kgrid, points, scale, single_precision):
     dtype = np.float32 if single_precision else np.float64
     points = np.asarray(points, dtype=float)
     scale = np.full(points.shape[1], scale, dtype=float) if np.isscalar(scale) else np.asarray(scale, dtype=float).reshape(-1)
-    return points, scale, dtype, grid_shape(kgrid)
+    return points, scale, dtype, kgrid.k.shape
 
 
 def _outer_bli(kernels, shape):
@@ -910,7 +911,14 @@ def _star_offsets(dim, bli_tolerance):
 
 
 def _star_chunk(points, scale, coords, sizes, spacings, offsets, dx, mask_only):
-    nearest = [nearest_grid_index(coords[d], points[d]) for d in range(points.shape[0])]
+    nearest = []
+    for grid_vec, values in zip(coords, points):
+        if grid_vec.size == 1:
+            nearest.append(np.zeros(values.size, dtype=int))
+            continue
+        right = np.clip(np.searchsorted(grid_vec, values), 1, grid_vec.size - 1)
+        left = right - 1
+        nearest.append(np.where(np.abs(values - grid_vec[left]) <= np.abs(values - grid_vec[right]), left, right))
     on_grid = [np.abs(coords[d][nearest[d]] - points[d]) < dx * 1e-3 for d in range(points.shape[0])]
     index, valid = [], None
     bli = None if mask_only else np.ones((points.shape[1], offsets[0].size))
@@ -923,7 +931,7 @@ def _star_chunk(points, scale, coords, sizes, spacings, offsets, dx, mask_only):
         if not mask_only:
             bli *= sinc(np.pi / spacings[d] * (coords[d][idx] - points[d, :, None]))
         index.append(idx)
-    occupied = fortran_flat_index(index, sizes)[valid]
+    occupied = np.ravel_multi_index(index, sizes, order="F")[valid]
     if mask_only:
         return occupied, np.array([])
     return occupied, (scale[:, None] * bli)[valid]
@@ -942,7 +950,7 @@ def _exact_bli(kgrid, points, scale, single_precision, mask_only=False):
     mask = np.full(shape, points.shape[1] > 0, dtype=bool)
     if mask_only or points.shape[1] == 0:
         return mask, np.array([], dtype=int), np.array([], dtype=dtype)
-    coords = [c.reshape(-1, 1) for c in grid_coords(kgrid)]
+    coords = (kgrid.x_vec, kgrid.y_vec, kgrid.z_vec)
     sizes = [int(n) for n in kgrid.N]
     spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
     weights = np.zeros(shape, dtype=dtype)
@@ -958,7 +966,7 @@ def _star_stencil_bli(kgrid, points, scale, bli_tolerance, single_precision, mas
     """
     points, scale, dtype, shape = _bli_inputs(kgrid, points, scale, single_precision)
     offsets = _star_offsets(kgrid.dim, bli_tolerance)
-    coords = grid_coords(kgrid)
+    coords = [np.asarray(v).ravel() for v in (kgrid.x_vec, kgrid.y_vec, kgrid.z_vec)[: kgrid.dim]]
     sizes = [int(n) for n in kgrid.N]
     spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
 
