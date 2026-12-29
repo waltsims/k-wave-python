@@ -3,10 +3,36 @@ import json
 import os
 import stat
 import sys
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
+
+def test_intel_mac_runtime_warning():
+    import kwave
+
+    try:
+        with (
+            patch("platform.system", return_value="Darwin"),
+            patch("platform.machine", return_value="x86_64"),
+            pytest.warns(RuntimeWarning, match="Apple Silicon"),
+        ):
+            importlib.reload(kwave)
+        assert kwave._darwin_unsupported is True
+
+        with (
+            patch("platform.system", return_value="Darwin"),
+            patch("platform.machine", return_value="arm64"),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always")
+            importlib.reload(kwave)
+        assert not any(issubclass(w.category, RuntimeWarning) for w in caught)
+        assert kwave._darwin_unsupported is False
+    finally:
+        importlib.reload(kwave)
 
 
 def test__init():
