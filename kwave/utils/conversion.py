@@ -541,6 +541,16 @@ def reorder_flat_index(flat_f, shape, order):
     return np.ravel_multi_index(np.unravel_index(flat_f, shape, order="F"), shape, order=order)
 
 
+def fortran_flat_index(indices, sizes):
+    """Fortran-order flat index from one index array per grid dimension."""
+    flat = np.asarray(indices[0])
+    stride = sizes[0]
+    for index, size in zip(indices[1:], sizes[1:]):
+        flat = flat + stride * index
+        stride *= size
+    return flat
+
+
 def create_index_at_dim(ndim: int, dim: int, index_value: Any) -> tuple:
     """
     Create a tuple of slice objects with a specific index value at the specified dimension.
