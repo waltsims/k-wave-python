@@ -504,7 +504,7 @@ def find_closest(array: ndarray, value: Num[kt.ScalarLike, ""]):
 
 
 def grid_shape(kgrid: kWaveGrid) -> tuple:
-    """Field shape for a k-Wave grid: ``(Nx, 1)``, ``(Nx, Ny)``, or ``(Nx, Ny, Nz)``."""
+    """``(Nx, 1)``, ``(Nx, Ny)``, or ``(Nx, Ny, Nz)``."""
     if kgrid.dim == 1:
         return (int(kgrid.Nx), 1)
     if kgrid.dim == 2:
@@ -513,7 +513,7 @@ def grid_shape(kgrid: kWaveGrid) -> tuple:
 
 
 def grid_coords(kgrid: kWaveGrid) -> list:
-    """Cartesian grid vectors as 1D arrays, one per dimension."""
+    """1D Cartesian grid vectors, one per dimension."""
     coords = [np.asarray(kgrid.x_vec).ravel()]
     if kgrid.dim > 1:
         coords.append(np.asarray(kgrid.y_vec).ravel())
@@ -523,7 +523,7 @@ def grid_coords(kgrid: kWaveGrid) -> list:
 
 
 def nearest_grid_index(grid_vec, values):
-    """Index of the nearest grid coordinate. Equal distances keep the lower index."""
+    """Nearest grid index; ties keep the lower index."""
     grid_vec = np.asarray(grid_vec).ravel()
     values = np.asarray(values, dtype=float).reshape(-1)
     if grid_vec.size == 1:
@@ -535,14 +535,14 @@ def nearest_grid_index(grid_vec, values):
 
 
 def reorder_flat_index(flat_f, shape, order):
-    """Convert Fortran-order flat indices to the requested ``"F"`` or ``"C"`` order."""
+    """Fortran-order flat indices in ``order``."""
     if order == "F":
         return flat_f
     return np.ravel_multi_index(np.unravel_index(flat_f, shape, order="F"), shape, order=order)
 
 
 def fortran_flat_index(indices, sizes):
-    """Fortran-order flat index from one index array per grid dimension."""
+    """Fortran-order flat index from per-dimension indices."""
     flat = np.asarray(indices[0])
     stride = sizes[0]
     for index, size in zip(indices[1:], sizes[1:]):

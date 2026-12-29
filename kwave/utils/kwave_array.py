@@ -663,14 +663,12 @@ class kWaveArray(object):
         return integration_points, m_grid / m_integration
 
     def _element_bli(self, kgrid, element_num, mask_only=False):
-        """Sparse BLI mask and Fortran-order weights for one array element."""
         points, scale = self._element_points_and_scale(kgrid, element_num)
-        # Axisymmetric arrays evaluate BLI on a y-doubled grid, then keep the physical half.
-        grid = _axisymmetric_grid(kgrid) if self.axisymmetric else kgrid
+        grid = _mirrored_radial_grid(kgrid) if self.axisymmetric else kgrid
         points = trim_cart_points(grid, points)
         mask, flat_idx, values = _off_grid_bli(grid, points, scale, self.bli_tolerance, self.bli_type, self.single_precision, mask_only)
         if self.axisymmetric:
-            mask, flat_idx, values = _crop_to_axisymmetric_half(kgrid, mask, flat_idx, values)
+            mask, flat_idx, values = _radial_half(kgrid, mask, flat_idx, values)
         return mask, flat_idx, values
 
     def get_distributed_source_signal(self, kgrid, source_signal, *, order=_DEFAULT_ORDER):
@@ -726,8 +724,6 @@ class kWaveArray(object):
         )
 
         source_signal = source_signal.astype(data_type)[: self.number_elements]
-
-        # W[i, e] is the BLI weight of element e at mask point i, so W @ signals spreads each element onto the grid.
         distributed_source_signal = self._weight_matrix(element_bli, mask, mask_ind, order) @ source_signal
 
         end_time = time.time()
@@ -762,11 +758,8 @@ class kWaveArray(object):
             mask |= element_mask
             element_bli.append((flat_idx, values))
         mask_ind = np.where(mask.ravel(order=order) != 0)[0]
-
-        # Same W as the source path: W.T @ sensor_data gathers each element's weighted sensor samples.
         combined_sensor_data = self._weight_matrix(element_bli, mask, mask_ind, order).T @ sensor_data
 
-        # Convert the weighted sum back to a spatial average over the element.
         for element_num in range(self.number_elements):
             m_grid = self.elements[element_num].measure / (kgrid.dx) ** (self.elements[element_num].dim)
             combined_sensor_data[element_num, :] /= m_grid
@@ -774,24 +767,18 @@ class kWaveArray(object):
         return combined_sensor_data
 
     def _weight_matrix(self, element_bli, mask, mask_ind, order):
-        """Sparse BLI weight matrix W.
-
-        Rows are source/sensor mask points, in the same order as ``mask_ind``.
-        Columns are array elements. ``W[i, e]`` is the BLI weight of element e
-        at mask point i. Distributing a source is ``W @ element_signals``;
-        combining sensor data is ``W.T @ sensor_data``.
+        """Sparse W: row i is a mask point, column e is an element, W[i, e] is the BLI weight.
+        Source distribution is W @ element_signals; sensor combination is W.T @ sensor_data.
         """
         rows, cols, data = [], [], []
         for element_num, (flat_f, values) in enumerate(element_bli):
             flat = reorder_flat_index(flat_f, mask.shape, order)
-            nz = values != 0  # drop zero weights
-            # mask_ind is sorted, so searchsorted gives each grid point's row in W
+            nz = values != 0
             rows.append(np.searchsorted(mask_ind, flat[nz]))
-            cols.append(np.full(int(nz.sum()), element_num, dtype=int))  # column = element number
+            cols.append(np.full(int(nz.sum()), element_num, dtype=int))
             data.append(values[nz])
         if not data or sum(len(v) for v in data) == 0:
             return csr_matrix((len(mask_ind), len(element_bli)))
-        # assemble the CSR matrix from the COUP triples
         return csr_matrix(
             (np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
             shape=(len(mask_ind), len(element_bli)),
@@ -830,20 +817,15 @@ class kWaveArray(object):
         return element_pos
 
 
-def _axisymmetric_grid(kgrid):
-    """Return a y-doubled grid so the axis at y = 0 sits mid-grid.
-
-    The axisymmetric field is the radial half-plane. Doubling y matches MATLAB
-    kWaveArray: BLI near the axis is evaluated on a symmetric neighbourhood.
+def _mirrored_radial_grid(kgrid):
+    """Double Ny so y = 0 sits mid-grid. The axisymmetric field is the radial half-plane;
+    mirroring lets BLI near the axis use a symmetric neighbourhood before the crop.
     """
     return kWaveGrid(Vector([kgrid.Nx, 2 * kgrid.Ny]), Vector([kgrid.dx, kgrid.dy]))
 
 
-def _crop_to_axisymmetric_half(kgrid, mask, flat_idx, values):
-    """Keep the y >= 0 half of the mirrored BLI and remap indices onto the Nx by Ny grid.
-
-    MATLAB kWaveArray keeps ``grid_weights(:, Ny+1:end)`` after the same expansion.
-    """
+def _radial_half(kgrid, mask, flat_idx, values):
+    """Keep y >= 0 and remap Fortran indices onto the original Nx by Ny grid."""
     nx = int(kgrid.Nx)
     y_idx = flat_idx // nx
     keep = y_idx >= kgrid.Ny
@@ -899,36 +881,27 @@ def off_grid_points(
 
 
 def _off_grid_bli(kgrid, points, scale, bli_tolerance, bli_type, single_precision, mask_only=False):
-    """Band-limited interpolation weights as a mask plus sparse Fortran-order samples.
-
-    ``bli_type="exact"`` uses the full-grid periodic kernel. The default sinc
-    path uses the tolerance-limited star stencil.
-    """
     if bli_type == "exact":
         return _exact_bli(kgrid, points, scale, single_precision, mask_only)
     return _star_stencil_bli(kgrid, points, scale, bli_tolerance, single_precision, mask_only)
 
 
-def _bli_arrays(kgrid, points, scale, single_precision):
-    """Return points, one scale per point, the weight dtype, and the field shape."""
+def _bli_inputs(kgrid, points, scale, single_precision):
     dtype = np.float32 if single_precision else np.float64
     points = np.asarray(points, dtype=float)
-    n_points = points.shape[1]
-    scale = np.full(n_points, scale, dtype=float) if np.isscalar(scale) else np.asarray(scale, dtype=float).reshape(-1)
+    scale = np.full(points.shape[1], scale, dtype=float) if np.isscalar(scale) else np.asarray(scale, dtype=float).reshape(-1)
     return points, scale, dtype, grid_shape(kgrid)
 
 
-def _separable_bli_field(bli, shape):
-    """Outer product of 1D BLI kernels, in k-Wave's 1D, 2D, or 3D field layout."""
-    if len(bli) == 1:
-        return bli[0]
-    if len(bli) == 2:
-        return bli[0] @ bli[1].T
-    return np.reshape(np.kron(bli[1] @ bli[2].T, bli[0]), shape)
+def _outer_bli(kernels, shape):
+    if len(kernels) == 1:
+        return kernels[0]
+    if len(kernels) == 2:
+        return kernels[0] @ kernels[1].T
+    return np.reshape(np.kron(kernels[1] @ kernels[2].T, kernels[0]), shape)
 
 
 def _star_offsets(dim, bli_tolerance):
-    """Star-stencil index offsets whose absolute product is at most ceil(1 / (pi * tolerance))."""
     decay = int(np.ceil(1 / (np.pi * bli_tolerance)))
     axis = np.arange(-decay, decay + 1)
     mesh = np.meshgrid(*([axis] * dim), indexing="ij")
@@ -936,95 +909,74 @@ def _star_offsets(dim, bli_tolerance):
     return [m[keep] for m in mesh]
 
 
-def _star_stencil_chunk(points, scale, coords, sizes, spacings, offsets, dx, mask_only):
-    """Star-stencil voxels and truncated-sinc weights for one chunk of source points."""
-    ongrid_threshold = dx * 1e-3  # on-grid test uses dx in every direction
+def _star_chunk(points, scale, coords, sizes, spacings, offsets, dx, mask_only):
     nearest = [nearest_grid_index(coords[d], points[d]) for d in range(points.shape[0])]
-    on_grid = [np.abs(coords[d][nearest[d]] - points[d]) < ongrid_threshold for d in range(points.shape[0])]
+    on_grid = [np.abs(coords[d][nearest[d]] - points[d]) < dx * 1e-3 for d in range(points.shape[0])]
     index, valid = [], None
     bli = None if mask_only else np.ones((points.shape[1], offsets[0].size))
     for d in range(points.shape[0]):
         idx = nearest[d][:, None] + offsets[d][None, :]
         inside = (idx >= 0) & (idx < sizes[d])
-        inside &= (~on_grid[d][:, None]) | (offsets[d][None, :] == 0)  # collapse axes that sit on a grid line
+        inside &= (~on_grid[d][:, None]) | (offsets[d][None, :] == 0)
         valid = inside if valid is None else (valid & inside)
         idx = np.clip(idx, 0, sizes[d] - 1)
         if not mask_only:
-            # Distance from this source point to each stencil neighbour, then the 1D sinc.
             bli *= sinc(np.pi / spacings[d] * (coords[d][idx] - points[d, :, None]))
         index.append(idx)
-    flat = fortran_flat_index(index, sizes)
-    occupied = flat[valid]
+    occupied = fortran_flat_index(index, sizes)[valid]
     if mask_only:
-        return occupied, np.array([]), occupied
-    return occupied, (scale[:, None] * bli)[valid], occupied
+        return occupied, np.array([])
+    return occupied, (scale[:, None] * bli)[valid]
 
 
-def _sum_sparse_weights(flat_acc, val_acc, chunk_flat, chunk_val, dtype):
-    """Add a chunk of sparse weights, summing values that land on the same voxel."""
-    flat, inv = np.unique(np.concatenate([flat_acc, chunk_flat]), return_inverse=True)
-    values = np.bincount(inv, weights=np.concatenate([val_acc, chunk_val])).astype(dtype)
-    return flat, values
+def _add_voxel_weights(flat, values, chunk_flat, chunk_values, dtype):
+    flat, inv = np.unique(np.concatenate([flat, chunk_flat]), return_inverse=True)
+    return flat, np.bincount(inv, weights=np.concatenate([values, chunk_values])).astype(dtype)
 
 
 def _exact_bli(kgrid, points, scale, single_precision, mask_only=False):
-    """Exact band-limited interpolant of each off-grid point on the whole grid.
-
-    A band-limited point source is the product of 1D periodic delta kernels
-    (the periodic sinc). This path evaluates that product at every grid point
-    and sums the scaled fields. It returns an all-true mask when any point is
-    present, Fortran-order flat indices for the whole grid, and the summed
-    weights. Used when ``bli_type="exact"``, because the star stencil is only
-    an approximation of this kernel.
+    """Exact BLI: product of 1D periodic delta kernels, evaluated on the whole grid.
+    Used for bli_type='exact'. Returns the mask and Fortran-order weights.
     """
-    points, scale, dtype, shape = _bli_arrays(kgrid, points, scale, single_precision)
-    n_points = points.shape[1]
-    mask = np.full(shape, n_points > 0, dtype=bool)
-    if mask_only or n_points == 0:
+    points, scale, dtype, shape = _bli_inputs(kgrid, points, scale, single_precision)
+    mask = np.full(shape, points.shape[1] > 0, dtype=bool)
+    if mask_only or points.shape[1] == 0:
         return mask, np.array([], dtype=int), np.array([], dtype=dtype)
-
     coords = [c.reshape(-1, 1) for c in grid_coords(kgrid)]
     sizes = [int(n) for n in kgrid.N]
     spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
     weights = np.zeros(shape, dtype=dtype)
-    for point_ind in range(n_points):
-        kernels = [get_delta_bli(sizes[d], spacings[d], coords[d], points[d, point_ind]) for d in range(kgrid.dim)]
-        weights += scale[point_ind] * _separable_bli_field(kernels, shape)
+    for i in range(points.shape[1]):
+        kernels = [get_delta_bli(sizes[d], spacings[d], coords[d], points[d, i]) for d in range(kgrid.dim)]
+        weights += scale[i] * _outer_bli(kernels, shape)
     return mask, np.arange(mask.size), weights.ravel(order="F")
 
 
 def _star_stencil_bli(kgrid, points, scale, bli_tolerance, single_precision, mask_only=False):
-    """Truncated-sinc band-limited interpolant on the k-Wave star stencil.
-
-    The interpolant is the product of 1D sinc functions centred on each source
-    point. Only stencil neighbours are evaluated: index offsets whose absolute
-    product is at most ``ceil(1 / (pi * bli_tolerance))``. Samples that land on
-    a grid line drop the off-line neighbours, where the sinc is zero. The
-    function returns the occupancy mask, Fortran-order flat indices of the
-    occupied voxels, and the summed weights. Used for the default
-    ``bli_type="sinc"`` path.
+    """Truncated-sinc BLI on the star stencil |i j k| <= ceil(1 / (pi * bli_tolerance)).
+    Default sinc path. On-grid axes drop the off-line neighbours, where the sinc is zero.
     """
-    points, scale, dtype, shape = _bli_arrays(kgrid, points, scale, single_precision)
+    points, scale, dtype, shape = _bli_inputs(kgrid, points, scale, single_precision)
     offsets = _star_offsets(kgrid.dim, bli_tolerance)
     coords = grid_coords(kgrid)
     sizes = [int(n) for n in kgrid.N]
     spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
 
-    flat_acc = np.zeros(0, dtype=int)
-    val_acc = np.zeros(0, dtype=dtype)
-    occ_acc = np.zeros(0, dtype=int)
+    flat = np.zeros(0, dtype=int)
+    values = np.zeros(0, dtype=dtype)
+    occupied = np.zeros(0, dtype=int)
     for start in range(0, points.shape[1], 1024):
         stop = min(start + 1024, points.shape[1])
-        chunk_flat, chunk_val, occupied = _star_stencil_chunk(
+        chunk_flat, chunk_values = _star_chunk(
             points[:, start:stop], scale[start:stop], coords, sizes, spacings, offsets, kgrid.dx, mask_only
         )
-        occ_acc = np.unique(np.concatenate([occ_acc, occupied]))
+        occupied = np.unique(np.concatenate([occupied, chunk_flat]))
         if not mask_only:
-            flat_acc, val_acc = _sum_sparse_weights(flat_acc, val_acc, chunk_flat, chunk_val, dtype)
+            flat, values = _add_voxel_weights(flat, values, chunk_flat, chunk_values, dtype)
 
     mask = np.zeros(int(np.prod(shape)), dtype=bool)
-    mask[occ_acc] = True
+    mask[occupied] = True
     mask = mask.reshape(shape, order="F")
     if mask_only:
-        return mask, occ_acc, val_acc
-    return mask, flat_acc, val_acc
+        return mask, occupied, values
+    return mask, flat, values
