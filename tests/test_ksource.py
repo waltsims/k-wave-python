@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 
+from kwave.kgrid import kWaveGrid
 from kwave.ksource import kSource
 
 
@@ -42,3 +43,37 @@ class TestKSource(unittest.TestCase):
         # Test with zero array
         self.source.p0 = np.zeros(5)
         self.assertTrue(self.source.is_p0_empty())
+
+    def _grid(self):
+        kgrid = kWaveGrid([8, 8], [1e-4, 1e-4])
+        kgrid.makeTime(1500)
+        return kgrid
+
+    def test_validate_binary_velocity_mask(self):
+        kgrid = self._grid()
+        self.source.u_mask = np.zeros((8, 8))
+        self.source.u_mask[1, 1] = 1
+        self.source.u_mask[2, 2] = 1
+        self.source.ux = np.ones((2, 4))
+        self.source.validate(kgrid)
+
+        self.source.ux = np.ones((3, 4))
+        with self.assertRaises(ValueError):
+            self.source.validate(kgrid)
+
+    def test_validate_labelled_velocity_mask_not_implemented(self):
+        kgrid = self._grid()
+        self.source.u_mask = np.zeros((8, 8))
+        self.source.u_mask[1, 1] = 1
+        self.source.u_mask[2, 2] = 2
+        self.source.ux = np.ones((2, 4))
+        with self.assertRaises(NotImplementedError):
+            self.source.validate(kgrid)
+
+    def test_validate_stress_source_not_implemented(self):
+        kgrid = self._grid()
+        self.source.s_mask = np.zeros((8, 8))
+        self.source.s_mask[0, 0] = 1
+        self.source.sxx = np.ones((1, 4))
+        with self.assertRaises(NotImplementedError):
+            self.source.validate(kgrid)
