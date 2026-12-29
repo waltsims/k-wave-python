@@ -180,7 +180,7 @@ void FftwComplexMatrix::createR2CFftPlan1DX(RealMatrix& inMatrix)
   if (Parameters::getInstance().isSimulation3D())
   {
     // GNU Compiler + FFTW does it all at once
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Z * Y
       howManyRank = 2;
       // z dim
@@ -256,7 +256,7 @@ void FftwComplexMatrix::createR2CFftPlan1DY(RealMatrix& inMatrix)
   if (Parameters::getInstance().isSimulation3D())
   {
     // GNU Compiler + FFTW does it all at once
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Z * X
       howManyRank = 2;
 
@@ -332,7 +332,7 @@ void FftwComplexMatrix::createR2CFftPlan1DZ(RealMatrix& inMatrix)
     int        howManyRank = 0;
     fftw_iodim howManyDims[2];
 
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Y * X
       howManyRank = 2;
 
@@ -345,7 +345,7 @@ void FftwComplexMatrix::createR2CFftPlan1DZ(RealMatrix& inMatrix)
       howManyDims[1].is = 1;
       howManyDims[1].n  = nx;
       howManyDims[1].os = 1;
-    #elif (defined(__INTEL_COMPILER))
+    #else
       // Intel Compiler + MKL does it slab by slab
       howManyRank = 1;
 
@@ -353,19 +353,6 @@ void FftwComplexMatrix::createR2CFftPlan1DZ(RealMatrix& inMatrix)
       howManyDims[0].is = 1;
       howManyDims[0].n  = nx;
       howManyDims[0].os = 1;
-    #else
-      // Default fallback for other compilers (e.g. MSVC) mirrors the GNU path.
-      howManyRank = 2;
-
-      // y dim
-      howManyDims[0].is = nx;
-      howManyDims[0].n  = ny;
-      howManyDims[0].os = nx;
-
-      // x dim
-      howManyDims[1].is = 1;
-      howManyDims[1].n  = nx;
-      howManyDims[1].os = 1;
     #endif
 
     mR2CFftPlan1DZ = fftwf_plan_guru_dft_r2c(rank,                                    // 1D FFT rank
@@ -417,7 +404,7 @@ void FftwComplexMatrix::createC2RFftPlan1DX(RealMatrix& outMatrix)
   if (Parameters::getInstance().isSimulation3D())
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Z * Y
       howManyRank = 2;
 
@@ -496,7 +483,7 @@ void FftwComplexMatrix::createC2RFftPlan1DY(RealMatrix& outMatrix)
   if (Parameters::getInstance().isSimulation3D())
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Z * X
       howManyRank = 2;
 
@@ -571,7 +558,7 @@ void FftwComplexMatrix::createC2RFftPlan1DZ(RealMatrix& outMatrix)
     int        howManyRank = 0;
     fftw_iodim howManyDims[2];
 
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       // How FFTs we need to perform - Y * X
       howManyRank = 2;
 
@@ -584,7 +571,7 @@ void FftwComplexMatrix::createC2RFftPlan1DZ(RealMatrix& outMatrix)
       howManyDims[1].is = 1;
       howManyDims[1].n  = nx;
       howManyDims[1].os = 1;
-    #elif (defined(__INTEL_COMPILER))
+    #else
       // Intel Compiler + MKL does it slab by slab
       howManyRank = 1;
 
@@ -592,19 +579,6 @@ void FftwComplexMatrix::createC2RFftPlan1DZ(RealMatrix& outMatrix)
       howManyDims[0].is = 1;
       howManyDims[0].n  = nx;
       howManyDims[0].os = 1;
-    #else
-      // Default fallback mirrors the GNU configuration.
-      howManyRank = 2;
-
-      // y dim
-      howManyDims[0].is = nx;
-      howManyDims[0].n  = ny;
-      howManyDims[0].os = nx;
-
-      // x dim
-      howManyDims[1].is = 1;
-      howManyDims[1].n  = nx;
-      howManyDims[1].os = 1;
     #endif
 
     mC2RFftPlan1DZ = fftwf_plan_guru_dft_c2r(rank,                                    // 1D FFT rank
@@ -670,7 +644,7 @@ void FftwComplexMatrix::computeR2CFft1DX(RealMatrix& inMatrix)
   if (mR2CFftPlan1DX)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_r2c(mR2CFftPlan1DX,
                             inMatrix.getData(),
                             reinterpret_cast<fftwf_complex*>(mData));
@@ -703,7 +677,7 @@ void FftwComplexMatrix::computeR2CFft1DY(RealMatrix& inMatrix)
   if (mR2CFftPlan1DY)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_r2c(mR2CFftPlan1DY,
                             inMatrix.getData(),
                             reinterpret_cast<fftwf_complex*>(mData));
@@ -736,7 +710,7 @@ void FftwComplexMatrix::computeR2CFft1DZ(RealMatrix& inMatrix)
   if (mR2CFftPlan1DZ)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_r2c(mR2CFftPlan1DZ,
                             inMatrix.getData(),
                             reinterpret_cast<fftwf_complex*>(mData));
@@ -769,7 +743,7 @@ void FftwComplexMatrix::computeC2RFft1DX(RealMatrix& outMatrix)
   if (mC2RFftPlan1DX)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_c2r(mC2RFftPlan1DX,
                             reinterpret_cast<fftwf_complex*>(mData),
                             outMatrix.getData());
@@ -802,7 +776,7 @@ void FftwComplexMatrix::computeC2RFft1DY(RealMatrix& outMatrix)
   if (mC2RFftPlan1DY)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_c2r(mC2RFftPlan1DY,
                             reinterpret_cast<fftwf_complex*>(mData),
                             outMatrix.getData());
@@ -835,7 +809,7 @@ void FftwComplexMatrix::computeC2RFft1DZ(RealMatrix& outMatrix)
   if (mC2RFftPlan1DZ)
   {
     // GNU Compiler + FFTW
-    #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+    #if !defined(__INTEL_COMPILER)
       fftwf_execute_dft_c2r(mC2RFftPlan1DZ,
                             reinterpret_cast<fftwf_complex*>(mData),
                             outMatrix.getData());

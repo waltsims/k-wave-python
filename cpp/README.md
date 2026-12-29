@@ -11,7 +11,7 @@ The trees were folded in from [waltsims/kspacefirstorder-unified](https://github
 - `repos/kspaceFirstOrder-openmp-windows/` — Windows OpenMP
 - `repos/kspaceFirstOrder-cuda-linux/` — Linux CUDA (`sm_75` … `sm_120`)
 - `repos/kspaceFirstOrder-cuda-windows/` — Windows CUDA (`sm_75` … `sm_120`)
-- `scripts/` — vcpkg bootstrap and the Linux static-linkage / glibc check
+- `scripts/` — vcpkg bootstrap, the Linux static-linkage / glibc check, and the `u_non_staggered` OpenMP smoke test
 - `vcpkg-overlays/` — Windows `libaec` overlay used by the vcpkg builds
 
 Canonical build commands are the jobs in [`.github/workflows/ci-multi-platform.yml`](../.github/workflows/ci-multi-platform.yml).

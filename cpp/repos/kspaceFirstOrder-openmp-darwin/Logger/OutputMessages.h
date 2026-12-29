@@ -213,6 +213,9 @@ OutputMessage kOutFmtMacOsBuild
 OutputMessage kOutFmtGnuCompiler
   = kOutFmtVerticalLine + " Compiler name:    GNU C++ %.19s                               " + kOutFmtEol;
 /// Print version output message.
+OutputMessage kOutFmtClangCompiler
+  = kOutFmtVerticalLine + " Compiler name:    Clang C++ %.17s                               " + kOutFmtEol;
+/// Print version output message.
 OutputMessage kOutFmtIntelCompiler
   = kOutFmtVerticalLine + " Compiler name:    Intel C++ %d                              " + kOutFmtEol;
 /// Print version output message.

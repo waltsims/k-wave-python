@@ -607,7 +607,9 @@ void KSpaceFirstOrderSolver::printFullCodeNameAndLicense() const
   #endif
 
   // Compiler detections
-  #if (defined(__GNUC__) || defined(__GNUG__)) && !(defined(__clang__) || defined(__INTEL_COMPILER))
+  #if defined(__clang__) && !defined(__INTEL_COMPILER)
+    Logger::log(Logger::LogLevel::kBasic, kOutFmtClangCompiler, __clang_version__);
+  #elif (defined(__GNUC__) || defined(__GNUG__)) && !defined(__INTEL_COMPILER)
     Logger::log(Logger::LogLevel::kBasic, kOutFmtGnuCompiler, __VERSION__);
   #endif
   #ifdef __INTEL_COMPILER
