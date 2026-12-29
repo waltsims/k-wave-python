@@ -11,7 +11,7 @@ from scipy.sparse import csr_matrix
 
 from kwave.data import Vector
 from kwave.kgrid import kWaveGrid
-from kwave.utils.conversion import grid_coords, grid_shape, nearest_grid_index
+from kwave.utils.conversion import grid_coords, grid_shape, nearest_grid_index, reorder_flat_index
 from kwave.utils.interp import get_delta_bli
 from kwave.utils.mapgen import make_cart_arc, make_cart_bowl, make_cart_disc, make_cart_rect, make_cart_spherical_segment, trim_cart_points
 from kwave.utils.math import make_affine, sinc
@@ -665,20 +665,12 @@ class kWaveArray(object):
     def _element_bli(self, kgrid, element_num, mask_only=False):
         """Sparse BLI mask and Fortran-order weights for one array element."""
         points, scale = self._element_points_and_scale(kgrid, element_num)
-        grid = kgrid
-        if self.axisymmetric:
-            # Mirror the grid in y so sources near y = 0 still see a symmetric neighbourhood.
-            grid = kWaveGrid(Vector([kgrid.Nx, 2 * kgrid.Ny]), Vector([kgrid.dx, kgrid.dy]))
+        # Axisymmetric arrays evaluate BLI on a y-doubled grid, then keep the physical half.
+        grid = _axisymmetric_grid(kgrid) if self.axisymmetric else kgrid
         points = trim_cart_points(grid, points)
         mask, flat_idx, values = _off_grid_bli(grid, points, scale, self.bli_tolerance, self.bli_type, self.single_precision, mask_only)
         if self.axisymmetric:
-            nx = int(kgrid.Nx)
-            y_idx = flat_idx // nx
-            keep = y_idx >= kgrid.Ny
-            flat_idx = flat_idx[keep] % nx + nx * (y_idx[keep] - kgrid.Ny)
-            if values.size:
-                values = values[keep]
-            mask = mask[:, kgrid.Ny :]
+            mask, flat_idx, values = _crop_to_axisymmetric_half(kgrid, mask, flat_idx, values)
         return mask, flat_idx, values
 
     def get_distributed_source_signal(self, kgrid, source_signal, *, order=_DEFAULT_ORDER):
@@ -735,7 +727,7 @@ class kWaveArray(object):
 
         source_signal = source_signal.astype(data_type)[: self.number_elements]
 
-        # One BLI evaluation per element supplies both the mask and the weights.
+        # W[i, e] is the BLI weight of element e at mask point i, so W @ signals spreads each element onto the grid.
         distributed_source_signal = self._weight_matrix(element_bli, mask, mask_ind, order) @ source_signal
 
         end_time = time.time()
@@ -771,6 +763,7 @@ class kWaveArray(object):
             element_bli.append((flat_idx, values))
         mask_ind = np.where(mask.ravel(order=order) != 0)[0]
 
+        # Same W as the source path: W.T @ sensor_data gathers each element's weighted sensor samples.
         combined_sensor_data = self._weight_matrix(element_bli, mask, mask_ind, order).T @ sensor_data
 
         # Convert the weighted sum back to a spatial average over the element.
@@ -781,18 +774,24 @@ class kWaveArray(object):
         return combined_sensor_data
 
     def _weight_matrix(self, element_bli, mask, mask_ind, order):
-        """Sparse map from element signals to mask points in the requested order."""
+        """Sparse BLI weight matrix W.
+
+        Rows are source/sensor mask points, in the same order as ``mask_ind``.
+        Columns are array elements. ``W[i, e]`` is the BLI weight of element e
+        at mask point i. Distributing a source is ``W @ element_signals``;
+        combining sensor data is ``W.T @ sensor_data``.
+        """
         rows, cols, data = [], [], []
         for element_num, (flat_f, values) in enumerate(element_bli):
-            flat = (
-                flat_f if order == "F" else np.ravel_multi_index(np.unravel_index(flat_f, mask.shape, order="F"), mask.shape, order=order)
-            )
-            nz = values != 0
+            flat = reorder_flat_index(flat_f, mask.shape, order)
+            nz = values != 0  # drop zero weights
+            # mask_ind is sorted, so searchsorted gives each grid point's row in W
             rows.append(np.searchsorted(mask_ind, flat[nz]))
-            cols.append(np.full(int(nz.sum()), element_num, dtype=int))
+            cols.append(np.full(int(nz.sum()), element_num, dtype=int))  # column = element number
             data.append(values[nz])
         if not data or sum(len(v) for v in data) == 0:
             return csr_matrix((len(mask_ind), len(element_bli)))
+        # assemble the CSR matrix from the COUP triples
         return csr_matrix(
             (np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))),
             shape=(len(mask_ind), len(element_bli)),
@@ -829,6 +828,29 @@ class kWaveArray(object):
             element_pos[:, i] = self.affine(element.position)
 
         return element_pos
+
+
+def _axisymmetric_grid(kgrid):
+    """Return a y-doubled grid so the axis at y = 0 sits mid-grid.
+
+    The axisymmetric field is the radial half-plane. Doubling y matches MATLAB
+    kWaveArray: BLI near the axis is evaluated on a symmetric neighbourhood.
+    """
+    return kWaveGrid(Vector([kgrid.Nx, 2 * kgrid.Ny]), Vector([kgrid.dx, kgrid.dy]))
+
+
+def _crop_to_axisymmetric_half(kgrid, mask, flat_idx, values):
+    """Keep the y >= 0 half of the mirrored BLI and remap indices onto the Nx by Ny grid.
+
+    MATLAB kWaveArray keeps ``grid_weights(:, Ny+1:end)`` after the same expansion.
+    """
+    nx = int(kgrid.Nx)
+    y_idx = flat_idx // nx
+    keep = y_idx >= kgrid.Ny
+    flat_idx = flat_idx[keep] % nx + nx * (y_idx[keep] - kgrid.Ny)
+    if values.size:
+        values = values[keep]
+    return mask[:, kgrid.Ny :], flat_idx, values
 
 
 def off_grid_points(

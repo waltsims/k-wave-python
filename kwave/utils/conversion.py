@@ -534,6 +534,13 @@ def nearest_grid_index(grid_vec, values):
     return np.where(choose_left, left, right)
 
 
+def reorder_flat_index(flat_f, shape, order):
+    """Convert Fortran-order flat indices to the requested ``"F"`` or ``"C"`` order."""
+    if order == "F":
+        return flat_f
+    return np.ravel_multi_index(np.unravel_index(flat_f, shape, order="F"), shape, order=order)
+
+
 def create_index_at_dim(ndim: int, dim: int, index_value: Any) -> tuple:
     """
     Create a tuple of slice objects with a specific index value at the specified dimension.
