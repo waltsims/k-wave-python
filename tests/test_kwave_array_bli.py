@@ -5,6 +5,7 @@ import pytest
 
 from kwave.kgrid import kWaveGrid
 from kwave.utils.conversion import tol_star
+from kwave.utils.interp import get_delta_bli
 from kwave.utils.kwave_array import kWaveArray, off_grid_points
 from kwave.utils.math import sinc
 from kwave.utils.matlab import matlab_assign, matlab_mask
@@ -137,8 +138,9 @@ def _element_points(karray, kgrid, element_num):
         )
     else:
         raise AssertionError(element.type)
+    n_generated = points.shape[1]
     points = trim_cart_points(kgrid, points)
-    return points, m_grid / points.shape[1]
+    return points, m_grid / n_generated
 
 
 @pytest.mark.parametrize("order", ["C", "F"])
@@ -180,3 +182,100 @@ def test_off_grid_points_match_reference(dim):
     ref_m = _reference_star_bli(kgrid, points, scale, 0.05, mask_only=True)
     assert np.allclose(off_grid_points(kgrid, points, scale, 0.05), ref_w, rtol=1e-12, atol=1e-12)
     assert np.array_equal(off_grid_points(kgrid, points, scale, 0.05, mask_only=True), ref_m)
+    assert np.allclose(off_grid_points(kgrid, points, scale.tolist(), 0.05), ref_w, rtol=1e-12, atol=1e-12)
+    assert np.allclose(off_grid_points(kgrid, points, scale[:, None], 0.05), ref_w, rtol=1e-12, atol=1e-12)
+
+
+def test_empty_and_far_points_match_reference():
+    kgrid = kWaveGrid([16, 16], [0.1e-3, 0.1e-3])
+    empty = np.zeros((2, 0))
+    assert np.array_equal(off_grid_points(kgrid, empty, 1.0, 0.05, mask_only=True), np.zeros((16, 16), dtype=bool))
+    assert np.allclose(off_grid_points(kgrid, empty, 1.0, 0.05), 0.0)
+    far = np.array([[1.0], [1.0]])
+    assert np.allclose(off_grid_points(kgrid, far, 1.0, 0.05), _reference_star_bli(kgrid, far, 1.0, 0.05), rtol=1e-12, atol=1e-12)
+    assert np.array_equal(
+        off_grid_points(kgrid, far, 1.0, 0.05, mask_only=True), _reference_star_bli(kgrid, far, 1.0, 0.05, mask_only=True)
+    )
+
+
+def test_boundary_element_matches_reference():
+    dx = 0.2e-3
+    kgrid = kWaveGrid([32, 32], [dx, dx])
+    karray = kWaveArray()
+    karray.add_rect_element([float(np.asarray(kgrid.x_vec).ravel()[-1]), 0.0], 4 * dx, 3 * dx, 0.0)
+    _assert_array_matches_reference(kgrid, karray, order="C")
+
+
+def _reference_exact_bli(kgrid, points, scale):
+    """Full-grid exact BLI: product of 1D periodic delta kernels."""
+    if np.isscalar(scale):
+        scale = scale * np.ones(points.shape[1])
+    weights = np.zeros(_grid_shape_for_test(kgrid), dtype=float)
+    for point_ind in range(points.shape[1]):
+        point = points[:, point_ind]
+        if kgrid.dim == 1:
+            bli = get_delta_bli(int(kgrid.Nx), kgrid.dx, kgrid.x_vec, point[0])
+        elif kgrid.dim == 2:
+            bli_x = get_delta_bli(int(kgrid.Nx), kgrid.dx, kgrid.x_vec, point[0])
+            bli_y = get_delta_bli(int(kgrid.Ny), kgrid.dy, kgrid.y_vec, point[1])
+            bli = bli_x @ bli_y.T
+        else:
+            bli_x = get_delta_bli(int(kgrid.Nx), kgrid.dx, kgrid.x_vec, point[0])
+            bli_y = get_delta_bli(int(kgrid.Ny), kgrid.dy, kgrid.y_vec, point[1])
+            bli_z = get_delta_bli(int(kgrid.Nz), kgrid.dz, kgrid.z_vec, point[2])
+            bli = np.reshape(np.kron(bli_y @ bli_z.T, bli_x), (kgrid.Nx, kgrid.Ny, kgrid.Nz))
+        weights = weights + scale[point_ind] * bli
+    return weights
+
+
+def _grid_shape_for_test(kgrid):
+    if kgrid.dim == 1:
+        return (kgrid.Nx, 1)
+    if kgrid.dim == 2:
+        return (kgrid.Nx, kgrid.Ny)
+    return (kgrid.Nx, kgrid.Ny, kgrid.Nz)
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_exact_bli_matches_reference(dim):
+    kgrid = kWaveGrid([16] * dim, [0.1e-3] * dim)
+    coords = [np.asarray(v).ravel() for v in (kgrid.x_vec, kgrid.y_vec, kgrid.z_vec)[:dim]]
+    points = np.array([[c[6] + 0.25 * 0.1e-3] for c in coords])
+    ref = _reference_exact_bli(kgrid, points, 0.8)
+    got = off_grid_points(kgrid, points, 0.8, 0.05, bli_type="exact")
+    assert np.allclose(got, ref, rtol=1e-12, atol=1e-12)
+    assert np.array_equal(off_grid_points(kgrid, points, 0.8, 0.05, bli_type="exact", mask_only=True), np.ones_like(got, dtype=bool))
+
+
+def test_exact_array_distribute_and_combine_match_reference():
+    dx = 0.2e-3
+    kgrid = kWaveGrid([16, 16, 16], [dx, dx, dx])
+    karray = kWaveArray(bli_type="exact", upsampling_rate=2)
+    karray.add_disc_element([0.0, 0.0, -4 * dx], 4 * dx, [0.0, 0.0, 4 * dx])
+    points, scale = _element_points(karray, kgrid, 0)
+    ref_w = _reference_exact_bli(kgrid, points, scale)
+    assert np.allclose(karray.get_element_grid_weights(kgrid, 0), ref_w, rtol=1e-12, atol=1e-12)
+    source = np.array([[1.0, -0.5, 0.25]])
+    mask = np.ones(ref_w.shape, dtype=bool)
+    distributed = ref_w.ravel(order="C")[:, None] * source
+    sensor = np.arange(distributed.size, dtype=float).reshape(distributed.shape)
+    combined = np.sum(sensor * ref_w.ravel(order="C")[:, None], axis=0) / (karray.elements[0].measure / dx**2)
+    assert np.array_equal(karray.get_array_binary_mask(kgrid), mask)
+    assert np.allclose(karray.get_distributed_source_signal(kgrid, source, order="C"), distributed, rtol=1e-12, atol=1e-12)
+    assert np.allclose(karray.combine_sensor_data(kgrid, sensor, order="C"), combined[None, :], rtol=1e-12, atol=1e-12)
+
+
+def test_zero_scale_distribute_is_zero():
+    kgrid, karray = _array_2d()
+    source = np.zeros((karray.number_elements, 3))
+    distributed = karray.get_distributed_source_signal(kgrid, source, order="C")
+    assert np.allclose(distributed, 0.0)
+
+
+def test_off_grid_points_rejects_bad_scale_and_mask_flag():
+    kgrid = kWaveGrid([8, 8], [0.1e-3, 0.1e-3])
+    points = np.zeros((2, 2))
+    with pytest.raises(ValueError, match="scale"):
+        off_grid_points(kgrid, points, [1.0], 0.05)
+    with pytest.raises(ValueError, match="mask_only"):
+        off_grid_points(kgrid, points, 1.0, 0.05, mask_only=1)

@@ -920,11 +920,13 @@ def _off_grid_mask_and_weights(
     # get the number of off-grid points
     num_points = points.shape[1]
 
-    # expand scale value if scalar
+    # expand scale value if scalar; accept lists and column vectors
     if np.isscalar(scale):
-        scale = scale * np.ones(num_points)
-    elif np.size(scale) != num_points:
-        raise ValueError("Input scale must be scalar or the same length as points.")
+        scale = np.full(num_points, scale)
+    else:
+        scale = np.asarray(scale).reshape(-1)
+        if scale.size != num_points:
+            raise ValueError("Input scale must be scalar or the same length as points.")
     if not isinstance(debug, bool):
         raise ValueError("Optional input 'Debug' must be Boolean.")
 
@@ -943,8 +945,6 @@ def _off_grid_mask_and_weights(
 
     weight_type = np.float32 if single_precision else np.float64
     grid_shape = _grid_shape(kgrid)
-    mask = np.zeros(grid_shape, dtype=bool)
-    weights = np.zeros(grid_shape, dtype=weight_type)
 
     if display_wait_bar:
         import tqdm
@@ -953,19 +953,21 @@ def _off_grid_mask_and_weights(
 
     if bli_tolerance == 0:
         # Full-grid BLI: every voxel is in the mask once any source point exists.
+        mask = np.zeros(grid_shape, dtype=bool)
         if num_points:
             mask[...] = True
         if mask_only:
             return mask, None
-        weights = _full_grid_bli(kgrid, points, scale, bli_type, weights)
+        weights = _full_grid_bli(kgrid, points, scale, bli_type, np.zeros(grid_shape, dtype=weight_type))
         return mask, weights
 
-    flat_idx, values, occupied = _star_bli_coo(kgrid, points, scale, bli_tolerance, weights.dtype, compute_weights=not mask_only)
+    flat_idx, values, occupied = _star_bli_coo(kgrid, points, scale, bli_tolerance, weight_type, compute_weights=not mask_only)
+    mask = np.zeros(int(np.prod(grid_shape)), dtype=bool)
+    mask[occupied] = True
+    mask = mask.reshape(grid_shape, order="F")
     if mask_only:
-        occupied_mask = np.zeros(int(np.prod(mask.shape)), dtype=bool)
-        occupied_mask[occupied] = True
-        return occupied_mask.reshape(mask.shape, order="F"), None
-    mask, weights = _densify_bli(kgrid, flat_idx, values, occupied, weights.dtype)
+        return mask, None
+    _, weights = _densify_bli(kgrid, flat_idx, values, occupied, weight_type)
     if display_wait_bar:
         tqdm.update(100)
     return mask, weights
@@ -981,11 +983,15 @@ def _off_grid_coo(kgrid, points, scale, bli_tolerance, bli_type, single_precisio
         return mask, flat_idx, np.ravel(weights, order="F")[flat_idx]
 
     if np.isscalar(scale):
-        scale = scale * np.ones(points.shape[1])
+        scale = np.full(points.shape[1], scale)
+    else:
+        scale = np.asarray(scale).reshape(-1)
     dtype = np.float32 if single_precision else np.float64
     flat_idx, values, occupied = _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype)
-    mask, _ = _densify_bli(kgrid, flat_idx, values, occupied, dtype)
-    return mask, flat_idx, values
+    shape = _grid_shape(kgrid)
+    mask = np.zeros(int(np.prod(shape)), dtype=bool)
+    mask[occupied] = True
+    return mask.reshape(shape, order="F"), flat_idx, values
 
 
 def _crop_axisymmetric_coo(mask, flat_idx, values, kgrid):
@@ -1027,11 +1033,16 @@ def _grid_shape(kgrid):
 def _full_grid_bli(kgrid, points, scale, bli_type, weights):
     """Sum a separable BLI over the whole grid for each source point."""
     x_vec = kgrid.x_vec
-    y_vec = kgrid.y_vec
-    z_vec = kgrid.z_vec
     pi_on_dx = np.pi / kgrid.dx
-    pi_on_dy = np.pi / kgrid.dy
-    pi_on_dz = np.pi / kgrid.dz
+    nx = int(kgrid.Nx)
+    if kgrid.dim > 1:
+        y_vec = kgrid.y_vec
+        pi_on_dy = np.pi / kgrid.dy
+        ny = int(kgrid.Ny)
+    if kgrid.dim > 2:
+        z_vec = kgrid.z_vec
+        pi_on_dz = np.pi / kgrid.dz
+        nz = int(kgrid.Nz)
 
     for point_ind in range(points.shape[1]):
         point = points[:, point_ind]
@@ -1042,14 +1053,14 @@ def _full_grid_bli(kgrid, points, scale, bli_type, weights):
             if bli_type == "sinc":
                 weights = weights + scale[point_ind] * sinc(pi_on_dx * (x_vec - point[0]))
             else:
-                weights = weights + scale[point_ind] * get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
+                weights = weights + scale[point_ind] * get_delta_bli(nx, kgrid.dx, x_vec, point[0])
         elif kgrid.dim == 2:
             if bli_type == "sinc":
                 bli_x = sinc(pi_on_dx * (x_vec - point[0]))
                 bli_y = sinc(pi_on_dy * (y_vec - point[1]))
             else:
-                bli_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
-                bli_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
+                bli_x = get_delta_bli(nx, kgrid.dx, x_vec, point[0])
+                bli_y = get_delta_bli(ny, kgrid.dy, y_vec, point[1])
             weights = weights + scale[point_ind] * (bli_x @ bli_y.T)
         else:
             if bli_type == "sinc":
@@ -1057,9 +1068,9 @@ def _full_grid_bli(kgrid, points, scale, bli_type, weights):
                 bli_y = sinc(pi_on_dy * (y_vec - point[1]))
                 bli_z = sinc(pi_on_dz * (z_vec - point[2]))
             else:
-                bli_x = get_delta_bli(kgrid.Nx, kgrid.dx, x_vec, point[0])
-                bli_y = get_delta_bli(kgrid.Ny, kgrid.dy, y_vec, point[1])
-                bli_z = get_delta_bli(kgrid.Nz, kgrid.dz, z_vec, point[2])
+                bli_x = get_delta_bli(nx, kgrid.dx, x_vec, point[0])
+                bli_y = get_delta_bli(ny, kgrid.dy, y_vec, point[1])
+                bli_z = get_delta_bli(nz, kgrid.dz, z_vec, point[2])
             weights = weights + scale[point_ind] * np.reshape(
                 np.kron(bli_y @ bli_z.T, bli_x),
                 [kgrid.Nx, kgrid.Ny, kgrid.Nz],
@@ -1097,7 +1108,8 @@ def _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype, compute_weights=Tr
 
     For each point the BLI is the product of 1D sincs along each axis. Samples
     that land on a grid line drop the off-line neighbours, whose sinc is zero.
-    Contributions that share a voxel are summed after the point loop.
+    Contributions that share a voxel are summed after each chunk, so memory
+    stays proportional to the chunk and the occupied voxels.
     """
     dim = kgrid.dim
     offsets = _star_offsets(dim, bli_tolerance)
@@ -1115,22 +1127,25 @@ def _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype, compute_weights=Tr
 
     # On-grid test uses dx in every direction, matching the original k-Wave rule.
     ongrid_threshold = kgrid.dx * 1e-3
-    nearest = [_nearest_grid_index(grid_vecs[d], points[d]) for d in range(dim)]
-    on_grid = [np.abs(grid_vecs[d][nearest[d]] - points[d]) < ongrid_threshold for d in range(dim)]
-
-    flats, contribs = [], []
+    scale = np.asarray(scale).reshape(-1)
     chunk = 1024
     n_points = points.shape[1]
+    flat_acc = np.zeros(0, dtype=int)
+    val_acc = np.zeros(0, dtype=dtype)
+    occ_acc = np.zeros(0, dtype=int)
+
     for start in range(0, n_points, chunk):
         stop = min(start + chunk, n_points)
+        nearest = [_nearest_grid_index(grid_vecs[d], points[d, start:stop]) for d in range(dim)]
+        on_grid = [np.abs(grid_vecs[d][nearest[d]] - points[d, start:stop]) < ongrid_threshold for d in range(dim)]
         index = []
         valid = None
         bli = np.ones((stop - start, offsets[0].size)) if compute_weights else None
         for d in range(dim):
-            idx = nearest[d][start:stop, None] + offsets[d][None, :]
+            idx = nearest[d][:, None] + offsets[d][None, :]
             inside = (idx >= 0) & (idx < sizes[d])
             # Collapse the star on axes where the source sits on a grid line.
-            inside &= (~on_grid[d][start:stop, None]) | (offsets[d][None, :] == 0)
+            inside &= (~on_grid[d][:, None]) | (offsets[d][None, :] == 0)
             valid = inside if valid is None else (valid & inside)
             idx_safe = np.clip(idx, 0, sizes[d] - 1)
             if compute_weights:
@@ -1144,15 +1159,15 @@ def _star_bli_coo(kgrid, points, scale, bli_tolerance, dtype, compute_weights=Tr
             flat = flat + stride * index[d]
             stride *= sizes[d]
 
-        flats.append(flat[valid])
+        chunk_flat = flat[valid]
+        occ_acc = np.unique(np.concatenate([occ_acc, chunk_flat]))
         if compute_weights:
-            contribs.append((scale[start:stop, None] * bli)[valid])
+            chunk_val = (scale[start:stop, None] * bli)[valid]
+            flat_acc, val_acc = _sum_duplicate_indices(
+                np.concatenate([flat_acc, chunk_flat]),
+                np.concatenate([val_acc, chunk_val]).astype(dtype, copy=False),
+            )
 
-    if not flats:
-        empty = np.array([], dtype=int)
-        return empty, np.array([], dtype=dtype), empty
-    occupied = np.unique(np.concatenate(flats))
     if not compute_weights:
-        return occupied, np.array([], dtype=dtype), occupied
-    _, values = _sum_duplicate_indices(np.concatenate(flats), np.concatenate(contribs).astype(dtype, copy=False))
-    return occupied, values, occupied
+        return occ_acc, val_acc, occ_acc
+    return flat_acc, val_acc, occ_acc
