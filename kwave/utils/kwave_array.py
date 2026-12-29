@@ -879,8 +879,19 @@ def off_grid_points(
 def _off_grid_bli(kgrid, points, scale, bli_tolerance, bli_type, single_precision, mask_only=False):
     """Band-limited interpolation weights as a mask plus sparse Fortran-order samples.
 
-    Truncated sinc uses the k-Wave star stencil. Exact BLI evaluates the periodic
-    delta kernel on the whole grid, because the star is only an approximation.
+    ``bli_type="exact"`` uses the full-grid periodic kernel. The default sinc
+    path uses the tolerance-limited star stencil.
+    """
+    if bli_type == "exact":
+        return _exact_bli(kgrid, points, scale, single_precision, mask_only)
+    return _star_stencil_bli(kgrid, points, scale, bli_tolerance, single_precision, mask_only)
+
+
+def _exact_bli(kgrid, points, scale, single_precision, mask_only=False):
+    """Exact band-limited interpolation of off-grid points on the whole grid.
+
+    Each source is the product of 1D periodic delta kernels. Used when
+    ``bli_type="exact"``, because the star stencil is only an approximation.
     """
     dtype = np.float32 if single_precision else np.float64
     shape = grid_shape(kgrid)
@@ -888,26 +899,37 @@ def _off_grid_bli(kgrid, points, scale, bli_tolerance, bli_type, single_precisio
     n_points = points.shape[1]
     scale = np.full(n_points, scale, dtype=float) if np.isscalar(scale) else np.asarray(scale, dtype=float).reshape(-1)
 
-    if bli_type == "exact":
-        mask = np.full(shape, n_points > 0, dtype=bool)
-        if mask_only or n_points == 0:
-            return mask, np.array([], dtype=int), np.array([], dtype=dtype)
-        coords = [c.reshape(-1, 1) for c in grid_coords(kgrid)]
-        sizes = [int(n) for n in kgrid.N]
-        spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
-        weights = np.zeros(shape, dtype=dtype)
-        for point_ind in range(n_points):
-            # Separable exact BLI: 1D kernels, then the same 2D/3D layout as k-Wave.
-            bli = [get_delta_bli(sizes[d], spacings[d], coords[d], points[d, point_ind]) for d in range(kgrid.dim)]
-            if kgrid.dim == 1:
-                field = bli[0]
-            elif kgrid.dim == 2:
-                field = bli[0] @ bli[1].T
-            else:
-                field = np.reshape(np.kron(bli[1] @ bli[2].T, bli[0]), shape)
-            weights += scale[point_ind] * field
-        flat_idx = np.arange(mask.size)
-        return mask, flat_idx, weights.ravel(order="F")
+    mask = np.full(shape, n_points > 0, dtype=bool)
+    if mask_only or n_points == 0:
+        return mask, np.array([], dtype=int), np.array([], dtype=dtype)
+    coords = [c.reshape(-1, 1) for c in grid_coords(kgrid)]
+    sizes = [int(n) for n in kgrid.N]
+    spacings = [kgrid.dx, kgrid.dy, kgrid.dz][: kgrid.dim]
+    weights = np.zeros(shape, dtype=dtype)
+    for point_ind in range(n_points):
+        # Separable exact BLI: 1D kernels, then the same 2D/3D layout as k-Wave.
+        bli = [get_delta_bli(sizes[d], spacings[d], coords[d], points[d, point_ind]) for d in range(kgrid.dim)]
+        if kgrid.dim == 1:
+            field = bli[0]
+        elif kgrid.dim == 2:
+            field = bli[0] @ bli[1].T
+        else:
+            field = np.reshape(np.kron(bli[1] @ bli[2].T, bli[0]), shape)
+        weights += scale[point_ind] * field
+    return mask, np.arange(mask.size), weights.ravel(order="F")
+
+
+def _star_stencil_bli(kgrid, points, scale, bli_tolerance, single_precision, mask_only=False):
+    """Truncated-sinc band-limited interpolation on the k-Wave star stencil.
+
+    Neighbours farther than ``ceil(1 / (pi * bli_tolerance))`` in the product of
+    index offsets are dropped. Used for the default ``bli_type="sinc"`` path.
+    """
+    dtype = np.float32 if single_precision else np.float64
+    shape = grid_shape(kgrid)
+    points = np.asarray(points, dtype=float)
+    n_points = points.shape[1]
+    scale = np.full(n_points, scale, dtype=float) if np.isscalar(scale) else np.asarray(scale, dtype=float).reshape(-1)
 
     # Star radius: neighbours with |i j| (2D) or |i j k| (3D) above this are dropped.
     decay = int(np.ceil(1 / (np.pi * bli_tolerance)))
