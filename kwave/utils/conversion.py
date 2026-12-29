@@ -503,6 +503,37 @@ def find_closest(array: ndarray, value: Num[kt.ScalarLike, ""]):
     return array[idx], idx
 
 
+def grid_shape(kgrid: kWaveGrid) -> tuple:
+    """Field shape for a k-Wave grid: ``(Nx, 1)``, ``(Nx, Ny)``, or ``(Nx, Ny, Nz)``."""
+    if kgrid.dim == 1:
+        return (int(kgrid.Nx), 1)
+    if kgrid.dim == 2:
+        return (int(kgrid.Nx), int(kgrid.Ny))
+    return (int(kgrid.Nx), int(kgrid.Ny), int(kgrid.Nz))
+
+
+def grid_coords(kgrid: kWaveGrid) -> list:
+    """Cartesian grid vectors as 1D arrays, one per dimension."""
+    coords = [np.asarray(kgrid.x_vec).ravel()]
+    if kgrid.dim > 1:
+        coords.append(np.asarray(kgrid.y_vec).ravel())
+    if kgrid.dim > 2:
+        coords.append(np.asarray(kgrid.z_vec).ravel())
+    return coords
+
+
+def nearest_grid_index(grid_vec, values):
+    """Index of the nearest grid coordinate. Equal distances keep the lower index."""
+    grid_vec = np.asarray(grid_vec).ravel()
+    values = np.asarray(values, dtype=float).reshape(-1)
+    if grid_vec.size == 1:
+        return np.zeros(values.size, dtype=int)
+    right = np.clip(np.searchsorted(grid_vec, values), 1, grid_vec.size - 1)
+    left = right - 1
+    choose_left = np.abs(values - grid_vec[left]) <= np.abs(values - grid_vec[right])
+    return np.where(choose_left, left, right)
+
+
 def create_index_at_dim(ndim: int, dim: int, index_value: Any) -> tuple:
     """
     Create a tuple of slice objects with a specific index value at the specified dimension.
