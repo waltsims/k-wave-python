@@ -107,8 +107,8 @@ def test_binary_release_falls_back_before_v090():
 
     repo, tag, url = kwave.resolve_binary_release("0.7.0")
     assert repo == "kspacefirstorder-unified"
-    assert tag == "v1.4.2"
-    assert url == "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.2/"
+    assert tag == "v1.4.3"
+    assert url == "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.3/"
     _, current_tag, current_url = kwave.resolve_binary_release(kwave.__version__)
     assert kwave.BINARY_VERSION == current_tag
     omp_urls = kwave.URL_DICT["linux"]["omp"]
@@ -125,7 +125,7 @@ def test_binary_release_uses_k_wave_python_from_v090():
 
     preferred = url + "kspaceFirstOrder-OMP-linux"
     fallback = kwave._fallback_binary_url(preferred)
-    expected_fallback = "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.2/kspaceFirstOrder-OMP-linux"
+    expected_fallback = "https://github.com/waltsims/kspacefirstorder-unified/releases/download/v1.4.3/kspaceFirstOrder-OMP-linux"
     assert fallback == expected_fallback
     assert kwave._download_url_candidates(preferred) == [preferred, fallback]
     # Unified-repo URLs are already the fallback; they are not rewritten again.
@@ -159,7 +159,7 @@ def test_download_retries_unified_release_when_kwave_asset_is_missing(tmp_path, 
     assert installed.read_bytes() == b"fallback-binary"
     metadata = json.loads((tmp_path / "kspaceFirstOrder-OMP_metadata.json").read_text())
     assert metadata["url"] == fallback
-    assert metadata["version"] == "v1.4.2"
+    assert metadata["version"] == "v1.4.3"
 
 
 if __name__ == "__main__":

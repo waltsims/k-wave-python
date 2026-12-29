@@ -12,7 +12,7 @@ from urllib.request import urlretrieve
 
 # Test installation with:
 # python3 -m pip install -i https://test.pypi.org/simple/ --extra-index-url=https://pypi.org/simple/ k-Wave-python==0.3.0
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 # Constants and Configurations
 URL_BASE = "https://github.com/waltsims/"
@@ -21,7 +21,7 @@ URL_BASE = "https://github.com/waltsims/"
 # `import kwave` still works before a k-wave-python tag with assets exists.
 _KWAVE_BINARY_RELEASE_FROM = "0.9.0"
 _FALLBACK_BINARY_REPO = "kspacefirstorder-unified"
-_FALLBACK_BINARY_VERSION = "v1.4.2"
+_FALLBACK_BINARY_VERSION = "v1.4.3"
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:
@@ -60,14 +60,13 @@ PLATFORM = platform.system().lower()
 if PLATFORM not in ["linux", "windows", "darwin"]:
     raise NotImplementedError(f"k-wave-python is currently unsupported on this operating system: {PLATFORM}.")
 
-# darwin C++ binary is arm64-only; universal2 coverage tracked for v0.11.0
+# darwin C++ binary is Apple Silicon (arm64) only
 DARWIN_BINARY_ARCH = "arm64"
 _darwin_unsupported = PLATFORM == "darwin" and platform.machine() != DARWIN_BINARY_ARCH
 if _darwin_unsupported:
     warnings.warn(
-        f"k-wave-python's macOS C++ binary is {DARWIN_BINARY_ARCH}-only. "
-        f"Detected {platform.machine()} — the C++ backend (backend='cpp') will not run on this machine. "
-        "Use backend='python' instead. Universal2 (Intel + Apple Silicon) coverage is tracked for v0.11.0.",
+        f"k-wave-python's bundled macOS OpenMP binary is Apple Silicon ({DARWIN_BINARY_ARCH}) only. "
+        f"Detected {platform.machine()}. Use backend='python' on Intel Macs.",
         RuntimeWarning,
         stacklevel=2,
     )
@@ -78,10 +77,10 @@ BINARY_PATH = Path(__file__).parent / "bin" / PLATFORM
 BINARY_DIR = BINARY_PATH  # add alias for BINARY_PATH for now
 
 
-# Windows runtime DLLs shipped alongside both .exe files in the unified v1.4.2
+# Windows runtime DLLs shipped alongside both .exe files in the unified v1.4.3
 # release. The full bundle is downloaded for either backend selection because we
 # don't know at install time which the user will invoke. Verified against the
-# v1.4.2 release asset manifest (21 DLLs).
+# v1.4.3 release asset manifest (21 DLLs).
 WINDOWS_DLLS = [
     # CUDA runtime (CUDA 13.0 — used by the CUDA backend)
     "cudart64_13.dll",

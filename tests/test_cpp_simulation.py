@@ -86,6 +86,13 @@ class TestResolveBinaryPath:
             with pytest.raises(ValueError, match="not supported on macOS"):
                 CppSimulation._resolve_binary_path("gpu")
 
+    @pytest.mark.parametrize("device, name", [("cpu", "kspaceFirstOrder-OMP.exe"), ("gpu", "kspaceFirstOrder-CUDA.exe")])
+    def test_windows_selects_exe_binary(self, tmp_path, device, name):
+        (tmp_path / name).write_bytes(b"")
+        with patch("kwave.BINARY_PATH", tmp_path), patch("kwave.PLATFORM", "windows"):
+            resolved = CppSimulation._resolve_binary_path(device)
+        assert resolved.name == name
+
     @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not honor Unix executable bits")
     def test_execute_makes_binary_executable(self, tmp_path, monkeypatch):
         binary = tmp_path / "kspaceFirstOrder-OMP"
