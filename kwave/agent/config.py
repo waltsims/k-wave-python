@@ -7,6 +7,7 @@ import json
 import math
 import os
 import tempfile
+import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,11 +72,17 @@ def parse_number(value, field, minimum=0, strict=True):
 
 
 def _file_digest(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    for attempt in range(50):
+        try:
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.01)
 
 
 def _save_array(value, directory, field):
@@ -92,7 +99,7 @@ def _save_array(value, directory, field):
                 # Windows rename preserves a concurrent writer's file instead of
                 # replacing it while another planner may be reading it.
                 os.rename(temporary, target)
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
                 pass
         if _file_digest(target) != digest:
             fail(field, f"Existing array file was modified: {target}", "INVALID_ARRAY")

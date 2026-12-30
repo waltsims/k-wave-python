@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -245,3 +246,21 @@ def test_concurrent_array_publication_preserves_existing_file(tmp_path, monkeypa
         np.testing.assert_array_equal(np.load(document["source"]["p0"]["path"]), config["source"]["p0"])
     assert len(list(tmp_path.glob("*.npy"))) == 1
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_array_digest_retries_windows_sharing_violation(tmp_path, monkeypatch):
+    opens = {"n": 0}
+    real_open = Path.open
+
+    def flaky_open(self, *args, **kwargs):
+        if self.suffix == ".npy" and opens["n"] == 0:
+            opens["n"] += 1
+            raise PermissionError("Windows sharing violation")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    config, _ = simulation_case()
+    config.pop("sensor")
+    document = plan(config, array_dir=tmp_path).to_dict()
+    np.testing.assert_array_equal(np.load(document["source"]["p0"]["path"]), config["source"]["p0"])
+    assert opens["n"] == 1
