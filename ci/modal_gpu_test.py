@@ -87,8 +87,9 @@ def run_smoke_tests():
         "options": {"backend": "cpp", "device": "gpu", "pml_inside": True, "smooth_p0": False},
     }
     with tempfile.TemporaryDirectory() as out:
-        manifest = agent_run(config, out)
-        pressure = np.load(f"{out}/p.npy")
+        run_dir = Path(out) / "run"
+        manifest = agent_run(config, run_dir)
+        pressure = np.load(run_dir / "p.npy")
         assert pressure.shape == (int(np.prod(kgrid.N)), int(kgrid.Nt))
         assert np.isfinite(pressure).all()
         assert np.max(np.abs(pressure)) > 0
