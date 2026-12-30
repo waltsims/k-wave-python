@@ -100,6 +100,8 @@ def angular_spectrum(
     if data_cast == "double":
         data_cast = "off"
 
+    data_cast_prepend = ""
+
     # check for structured medium input
     if isinstance(medium, dict):
         # force the sound speed to be defined
@@ -229,7 +231,7 @@ def angular_spectrum(
 
         # Loop through, and change data type
         for var_name in cast_variables:
-            exec(f"{var_name} = {data_cast}({var_name})")
+            exec(f"{var_name} = {data_cast}({data_cast_prepend}({var_name}))")
 
     # Open figure window
     if plot_updates:
