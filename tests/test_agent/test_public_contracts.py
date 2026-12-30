@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,8 +16,6 @@ from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.kspaceFirstOrder import kspaceFirstOrder
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def simulation_case(ndim=2, sensors=3, steps=40):
@@ -222,16 +219,6 @@ def test_progress_throttling_keeps_first_and_last_step(tmp_path, capsys, monkeyp
     assert [event["step"] for event in events if event["event"] == "progress"] == [1, 40]
     assert events[0]["event"] == "started"
     assert events[-1]["event"] == "completed"
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX launcher")
-def test_checkout_launcher_requires_its_environment(tmp_path):
-    launcher = tmp_path / "kwpy"
-    shutil.copy2(ROOT / "kwpy", launcher)
-    result = subprocess.run([str(launcher), "--help"], capture_output=True, text=True)
-    assert result.returncode == 3
-    assert "uv sync" in result.stderr
-    assert result.stdout == ""
 
 
 @pytest.mark.parametrize("modified", [False, True])

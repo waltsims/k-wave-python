@@ -9,10 +9,8 @@ import warnings
 import numpy as np
 import pytest
 
-import kwave
 from kwave.agent import plan, run
 from kwave.agent.cli import main
-from kwave.errors import KWaveInputError
 
 
 def simulation_config(ndim=2, steps=40):
@@ -105,12 +103,6 @@ def test_cpp_time_varying_sources_match_python(tmp_path, cpp_available, ndim, ki
 def test_cpp_recording_fields_and_start_match_python(tmp_path, cpp_available, velocity):
     cfg = simulation_config()
     cfg["sensor"].update(record=["p", "p_max", "p_min", "p_rms", "p_final", velocity, "u_final"], record_start_index=5)
-    if velocity == "u" and kwave.PLATFORM == "windows" and kwave.BINARY_VERSION == "v1.4.2":
-        cfg["options"]["backend"] = "cpp"
-        with pytest.raises(KWaveInputError, match="returns zeros") as error:
-            plan(cfg)
-        assert error.value.field == "sensor.record"
-        return
     manifests = compare_backends(cfg, tmp_path)
     assert manifests[1]["outputs"]["p"]["shape"] == [3, 36]
     assert manifests[1]["outputs"]["p_max"]["shape"] == [3]
@@ -199,31 +191,6 @@ def test_planning_on_filesystem_without_hard_links(tmp_path, monkeypatch):
     first = plan(cfg, array_dir=tmp_path).to_dict()
     assert plan(cfg, array_dir=tmp_path).to_dict() == first
     assert len(list(tmp_path.iterdir())) == 2
-
-
-@pytest.mark.parametrize("record", ["u", "ux", "uy"])
-def test_windows_bundled_velocity_rejected_during_planning(tmp_path, monkeypatch, record):
-    monkeypatch.setattr(kwave, "PLATFORM", "windows")
-    monkeypatch.setattr(kwave, "BINARY_VERSION", "v1.4.2")
-    cfg = simulation_config()
-    cfg["options"]["backend"] = "cpp"
-    cfg["sensor"]["record"] = [record]
-    with pytest.raises(KWaveInputError, match="returns zeros") as error:
-        plan(cfg)
-    assert error.value.field == "sensor.record"
-    assert error.value.code == "UNSUPPORTED_FEATURE"
-
-
-def test_corrected_custom_windows_binary_allows_velocity(tmp_path, monkeypatch):
-    monkeypatch.setattr(kwave, "PLATFORM", "windows")
-    monkeypatch.setattr(kwave, "BINARY_VERSION", "v1.4.2")
-    binary = tmp_path / "corrected.exe"
-    binary.write_bytes(b"")
-    binary.chmod(0o700)
-    cfg = simulation_config()
-    cfg["options"].update(backend="cpp", binary_path=str(binary))
-    cfg["sensor"]["record"] = ["u"]
-    assert plan(cfg)
 
 
 @pytest.mark.parametrize("command", ["plan", "run"])

@@ -9,12 +9,6 @@ from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.ktransducer import NotATransducer
-from kwave.solvers.cpp_simulation import CppSimulation
-from kwave.solvers.kspace_solver import Simulation
-from kwave.solvers.validation import validate_simulation
-from kwave.utils.checks import check_alpha_mode_cpp_compatible, warn_alpha_power_near_unity_cpp
-from kwave.utils.conversion import cart2grid
-from kwave.utils.filters import smooth
 from kwave.utils.matrix import expand_matrix
 from kwave.utils.pml import get_optimal_pml_size
 
@@ -143,6 +137,9 @@ def _warn_cpp_options(dtype, use_kspace):
 
 
 def _prepare_cpp_simulation(kgrid, medium, source, sensor, *, pml_size, pml_alpha, use_sg):
+    from kwave.solvers.cpp_simulation import CppSimulation
+    from kwave.utils.conversion import cart2grid
+
     if sensor is not None and sensor.mask is not None and _is_cartesian_mask(sensor.mask, kgrid.dim):
         sensor = copy.copy(sensor)
         sensor.mask, _, _ = cart2grid(kgrid, np.asarray(sensor.mask), order="C")
@@ -286,6 +283,8 @@ def kspaceFirstOrder(
     pml_size = _normalize_pml(pml_size, kgrid.dim)
     pml_alpha = _normalize_pml(pml_alpha, kgrid.dim, "pml_alpha")
 
+    from kwave.solvers.validation import validate_simulation
+
     validate_simulation(kgrid, medium, source, sensor, pml_size=pml_size)
 
     if backend == "cpp" and progress_callback is not None:
@@ -298,12 +297,16 @@ def kspaceFirstOrder(
 
     # Smooth initial pressure (after expansion so Blackman window covers PML transition)
     if smooth_p0 and source.p0 is not None and kgrid.dim >= 2:
+        from kwave.utils.filters import smooth
+
         source = copy.copy(source)
         source.p0 = smooth(np.asarray(source.p0, dtype=float).reshape(tuple(int(n) for n in kgrid.N)), restore_max=True)
 
     # --- Backend dispatch ---
 
     if backend == "python":
+        from kwave.solvers.kspace_solver import Simulation
+
         result = Simulation(
             kgrid,
             medium,
@@ -321,6 +324,8 @@ def kspaceFirstOrder(
         ).run(progress_callback=progress_callback)
 
     else:
+        from kwave.utils.checks import check_alpha_mode_cpp_compatible, warn_alpha_power_near_unity_cpp
+
         check_alpha_mode_cpp_compatible(medium)
         warn_alpha_power_near_unity_cpp(medium)
         _warn_cpp_options(dtype, use_kspace)

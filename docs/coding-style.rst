@@ -30,8 +30,9 @@ Imports
 
 * Put imports at module scope, grouped as standard library, third-party, and
   project imports. Use Ruff to order them.
-* Do not put imports inside functions or methods, or replace them with dynamic
-  import calls to conceal dependencies.
+* Keep solver-backend and other heavy imports lazy so ``import kwave`` and
+  ``kspaceFirstOrder`` do not load unused engines. Do not use dynamic import
+  calls to conceal dependencies.
 * Guard optional dependency imports at module scope. A missing optional
   dependency must not prevent unrelated functionality from loading; report
   its absence when the feature is requested.

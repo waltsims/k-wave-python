@@ -14,10 +14,8 @@ import tempfile
 import warnings
 from pathlib import Path
 
-import h5py
 import numpy as np
 
-import kwave
 from kwave.utils.cuda import get_min_compute_capability, user_warning_stacklevel
 from kwave.utils.io import write_attributes, write_matrix
 
@@ -510,6 +508,8 @@ class CppSimulation:
                 raise FileNotFoundError(f"Custom C++ binary not found at {resolved}.")
             return resolved
 
+        import kwave
+
         binary_name = "kspaceFirstOrder-CUDA" if device == "gpu" else "kspaceFirstOrder-OMP"
         if kwave.PLATFORM == "windows":
             binary_name += ".exe"
@@ -588,6 +588,8 @@ class CppSimulation:
         are kept, so one sensor point or one time step stays 2-D.  Everything
         else is squeezed.
         """
+        import h5py
+
         result = {}
         with h5py.File(output_file, "r") as f:
             for key in f.keys():
