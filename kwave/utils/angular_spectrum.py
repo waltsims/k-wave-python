@@ -319,7 +319,7 @@ def angular_spectrum(
                 )
             else:
                 pressure_time_step_exp = np.concatenate(
-                    (pressure_time_step, np.flip(np.conj(pressure_time_step[:, :, 1:-2]), axis=2)), axis=2
+                    (pressure_time_step, np.flip(np.conj(pressure_time_step[:, :, 1:-1]), axis=2)), axis=2
                 )
 
             # Take inverse Fourier transform to recover time domain data
