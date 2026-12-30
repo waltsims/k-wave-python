@@ -100,20 +100,6 @@ def angular_spectrum(
     if data_cast == "double":
         data_cast = "off"
 
-    # create empty string to hold extra cast variable for use
-    # with the parallel computing toolbox
-    data_cast_prepend = ""
-
-    # replace PCT options with gpuArray
-    if data_cast == "gpuArray-single":
-        data_cast = "gpuArray"
-        data_cast_prepend = "single"
-    elif data_cast == "gpuArray-double":
-        data_cast = "gpuArray"
-
-    if data_cast == "gpuArray":
-        raise NotImplementedError("processing with GPU is not supported in the Python implementation of the kWave")
-
     # check for structured medium input
     if isinstance(medium, dict):
         # force the sound speed to be defined
@@ -243,7 +229,7 @@ def angular_spectrum(
 
         # Loop through, and change data type
         for var_name in cast_variables:
-            exec(f"{var_name} = {data_cast}({data_cast_prepend}({var_name}))")
+            exec(f"{var_name} = {data_cast}({var_name})")
 
     # Open figure window
     if plot_updates:
