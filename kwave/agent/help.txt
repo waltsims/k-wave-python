@@ -1,11 +1,12 @@
 SYNOPSIS
-  kwpy plan CONFIG [--array-dir DIRECTORY]
-  kwpy run CONFIG --out DIRECTORY [--events FILE]
+  uv run kwpy plan CONFIG [--array-dir DIRECTORY]
+  uv run kwpy run CONFIG --out DIRECTORY [--events FILE]
 
 DESCRIPTION
   Plan validates a JSON configuration and resolves defaults without time stepping.
   Run executes a configuration into a new directory; planning first is optional.
-  Use kwpy COMMAND --help for command options.
+  From a checkout, invoke the CLI as `uv run kwpy`. After installing the package,
+  the `kwpy` entry point is on PATH. Use kwpy COMMAND --help for command options.
 
 CONFIGURATION EXAMPLE
   {
@@ -124,11 +125,11 @@ RUN FILES
   paths relative to its run directory.
 
 EXAMPLES
-  kwpy plan config.json
-  kwpy plan config.json | jq '.result' > resolved.json
-  kwpy run resolved.json --out run-001
+  uv run kwpy plan config.json
+  uv run kwpy plan config.json | jq '.result' > resolved.json
+  uv run kwpy run resolved.json --out run-001
   cat run-001/manifest.json
-  kwpy run run-001/resolved.json --out run-002
+  uv run kwpy run run-001/resolved.json --out run-002
 
 EXIT STATUS
   0  Success, warnings, or help
@@ -145,9 +146,8 @@ BACKENDS
   component selections. Intensity, velocity aggregates and Python-only aliases
   require the Python backend. C++ uses fixed precision and k-space correction.
 
-
-  The bundled Windows CPU binary v1.4.2 cannot record pressure-grid velocity
-  (u or ux/uy/uz): its interpolation FFTs silently produce zeros. Planning
-  rejects these fields. Use Python, u_staggered, or a corrected binary_path.
-  The upstream FFT execution branches omit the MSVC compiler:
-  https://github.com/waltsims/kspacefirstorder-unified/blob/v1.4.2/repos/kspaceFirstOrder-openmp-windows/MatrixClasses/FftwComplexMatrix.cpp#L667-L859
+NOT SUPPORTED
+  Axisymmetric simulations, elastic media, transducers (NotATransducer /
+  kWaveTransducerSimple), kWaveArray objects (pass precomputed masks and
+  signals with order="C"), sensor directivity and frequency response,
+  heterogeneous alpha_power, and time reversal.

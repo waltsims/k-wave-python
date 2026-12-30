@@ -80,3 +80,26 @@ def test_cpp_omp_axisymmetric():
     # Non-staggered radial velocity is the field that went to zero on v1.4.2 macOS/Windows.
     _assert_nonzero_velocity(out, ("uy_non_staggered",))
     assert np.isfinite(out["ux_non_staggered"]).all()
+
+
+@pytest.mark.skipif(kwave.PLATFORM == "darwin" and kwave._darwin_unsupported, reason="macOS C++ binary is Apple Silicon only")
+def test_agent_run_cpp_cpu(tmp_path):
+    from kwave.agent import run
+
+    n, dx, dt, nt = 32, 1e-4, 2e-8, 8
+    p0 = np.zeros((n, n))
+    p0[n // 2, n // 2] = 1.0
+    mask = np.zeros((n, n), dtype=bool)
+    mask[n // 2, n // 2] = True
+    config = {
+        "grid": {"N": [n, n], "spacing": [dx, dx], "Nt": nt, "dt": dt},
+        "medium": {"sound_speed": 1500.0},
+        "source": {"p0": p0.tolist()},
+        "sensor": {"mask": mask.tolist(), "record": ["p"]},
+        "options": {"backend": "cpp", "device": "cpu", "pml_size": 4, "pml_inside": True, "smooth_p0": False, "num_threads": 1},
+    }
+    manifest = run(config, tmp_path / "agent-cpp")
+    pressure = np.load(tmp_path / "agent-cpp" / "p.npy")
+    assert manifest["outputs"]["p"]["shape"] == [1, nt]
+    assert np.isfinite(pressure).all()
+    assert np.max(np.abs(pressure)) > 0

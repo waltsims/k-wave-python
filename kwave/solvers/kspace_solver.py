@@ -9,14 +9,9 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.interpolate import RegularGridInterpolator
 from tqdm import tqdm
 
-from kwave.kgrid import kWaveGrid
-from kwave.utils.conversion import db2neper
 from kwave.utils.cuda import user_warning_stacklevel
-from kwave.utils.filters import smooth
-from kwave.utils.pml import get_pml
 
 try:
     import cupy as cp
@@ -205,6 +200,8 @@ class Simulation:
         self._complex_dtype = np.complex64 if self._dtype is np.float32 else np.complex128
         # kWaveGrid doesn't have pml_size_x attrs; warn if PML will silently be disabled
         if pml_size is None:
+            from kwave.kgrid import kWaveGrid
+
             if isinstance(kgrid, kWaveGrid):
                 warnings.warn(
                     "Simulation received a kWaveGrid without explicit pml_size; "
@@ -369,6 +366,7 @@ class Simulation:
         interpolation on the structured grid.  Setup is O(1) in grid size and
         each extraction is O(n_sensor).
         """
+        from scipy.interpolate import RegularGridInterpolator
 
         xp = self.xp
         cart = cart_pos  # (ndim, n_pts) — guaranteed by caller
@@ -405,6 +403,8 @@ class Simulation:
         self.pml_list = []  # For pressure/density
         self.pml_sg_list = []  # For velocity (staggered grid)
         self.pml_sizes = []  # PML thickness per axis (for interior slicing)
+
+        from kwave.utils.pml import get_pml
 
         for axis in range(self.ndim):
             N = self.grid_shape[axis]
@@ -495,6 +495,7 @@ class Simulation:
         Otherwise expands ``alpha_coeff`` to the grid and converts dB -> Np using
         ``db2neper``.
         """
+        from kwave.utils.conversion import db2neper
 
         if not _is_enabled(getattr(self.medium, "alpha_coeff", 0)):
             return None, None
@@ -707,6 +708,8 @@ class Simulation:
         if _is_enabled(p0_raw):
             p0 = _expand_to_grid(p0_raw, self.grid_shape, xp, "p0", dtype=self._dtype)
             if self.smooth_p0 and self.ndim >= 2:
+                from kwave.utils.filters import smooth
+
                 # smooth() is order-agnostic (uses FFT on shape)
                 p0 = xp.asarray(smooth(_to_cpu(p0), restore_max=True), dtype=self._dtype)
             self._p0_initial = p0
