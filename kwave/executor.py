@@ -34,6 +34,8 @@ class Executor:
         binary_path.chmod(binary_path.stat().st_mode | stat.S_IEXEC)
 
     def run_simulation(self, input_filename: str, output_filename: str, options: list[str]) -> dotdict:
+        self.execution_options.validate()
+
         command = [str(self.execution_options.binary_path), "-i", input_filename, "-o", output_filename] + options
 
         try:

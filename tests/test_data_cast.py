@@ -115,7 +115,7 @@ def test_default_dtype_is_float64():
 
 @pytest.mark.parametrize("bad", [np.float16, np.complex64, "float16", "complex64", "quad", 42, "garbage"])
 def test_invalid_dtype_raises(bad):
-    """Non-float64/float32 dtypes (and unparseable values) must raise ValueError."""
+    """Non-float64/float32 dtypes (and unparsable values) must raise ValueError."""
     kgrid, medium, source, sensor = _build_minimal()
     with pytest.raises(ValueError, match="dtype"):
         kspaceFirstOrder(

@@ -53,7 +53,7 @@ def _query_nvidia_smi() -> list[tuple[int, int]] | None:
             major_str, minor_str = line.split(".", 1)
             caps.append((int(major_str), int(minor_str)))
         except ValueError:
-            # Unparseable line -> bail out entirely; we'd rather be silent
+            # Unparsable line -> bail out entirely; we'd rather be silent
             # than warn based on a misread value.
             return None
     return caps

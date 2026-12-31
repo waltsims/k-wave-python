@@ -55,12 +55,6 @@ Force CPU (skip GPU even if available):
 Publishing
 ----------
 
-`uv <https://docs.astral.sh/uv/>`_ is used to build and publish to `PyPI <https://pypi.org/>`_.
+Releases are published from GitHub with Trusted Publishing (OIDC). Create a GitHub Release whose tag matches ``kwave.__version__`` (for example ``v0.7.0``). The ``release.yml`` workflow builds the sdist and wheel, smoke-tests the wheel, and uploads to PyPI. No PyPI token is stored in the repository.
 
-.. note::
-    Only for maintainers with PyPI write access.
-
-.. code-block:: bash
-
-    uv build
-    uv publish --token $PYPI_TOKEN
+Maintainers can also run the workflow manually to build and verify, and optionally publish to TestPyPI.
