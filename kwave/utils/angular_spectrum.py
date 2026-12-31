@@ -100,7 +100,12 @@ def angular_spectrum(
     if data_cast == "double":
         data_cast = "off"
 
-    data_cast_prepend = ""
+    if data_cast == "single":
+        real_dtype = np.float32
+        complex_dtype = np.complex64
+    else:
+        real_dtype = np.float64
+        complex_dtype = np.complex128
 
     # check for structured medium input
     if isinstance(medium, dict):
@@ -183,16 +188,19 @@ def angular_spectrum(
 
     # create wavenumber grids
     ky, kx = np.meshgrid(k_vec, k_vec, indexing="ij")
+    kx = kx.astype(real_dtype, copy=False)
+    ky = ky.astype(real_dtype, copy=False)
+    z_pos = z_pos.astype(real_dtype, copy=False)
 
     # precompute term for angular restriction
-    sqrt_kx2_ky2 = np.sqrt(kx**2 + ky**2)
+    sqrt_kx2_ky2 = np.sqrt(kx**2 + ky**2).astype(real_dtype, copy=False)
 
     # preallocate maximum pressure output
-    pressure_max = np.zeros((Nx, Ny, Nz))
+    pressure_max = np.zeros((Nx, Ny, Nz), dtype=real_dtype)
 
     # preallocate time series output
     if record_time_series:
-        pressure_time = np.zeros((Nx, Ny, Nt, Nz))
+        pressure_time = np.zeros((Nx, Ny, Nt, Nz), dtype=real_dtype)
 
     # Compute the FFT
     input_plane_w_fft = np.fft.fft(input_plane, axis=2)
@@ -200,7 +208,7 @@ def angular_spectrum(
     # Reduce to a single sided spectrum where the number of unique points for
     # even numbered FFT lengths is given by N/2 + 1, and for odd (N + 1)/2
     num_unique_pts = int(np.ceil((Nt + 1) / 2))
-    input_plane_w_fft = input_plane_w_fft[:, :, :num_unique_pts]
+    input_plane_w_fft = input_plane_w_fft[:, :, :num_unique_pts].astype(complex_dtype, copy=False)
 
     # Create the frequency axis variable
     f_vec = np.arange(input_plane_w_fft.shape[2]) / (dt * Nt)
@@ -209,29 +217,10 @@ def angular_spectrum(
     f_vec_prop = f_vec[f_vec < (c0 / (2 * dx))]
 
     # Preallocate loop variable
-    pressure_time_step = np.zeros((Nx, Ny, len(f_vec)), dtype=np.complex128)
+    pressure_time_step = np.zeros((Nx, Ny, len(f_vec)), dtype=complex_dtype)
 
     if data_cast != "off":
         logging.log(logging.INFO, f"  casting variables to {data_cast} type...")
-
-        # List of variables to cast
-        cast_variables = ["kx", "ky", "z_pos", "input_plane_w_fft", "pressure_max", "pressure_time_step"]
-
-        # Additional variable if storing snapshots
-        if record_time_series:
-            cast_variables.append("pressure_time")
-
-        # Additional variables used if absorbing
-        if absorbing:
-            cast_variables.append("k")
-
-        # Additional variables used for angular restriction
-        if angular_restriction:
-            cast_variables.extend(["sqrt_kx2_ky2", "fft_length", "dx"])
-
-        # Loop through, and change data type
-        for var_name in cast_variables:
-            exec(f"{var_name} = {data_cast}({data_cast_prepend}({var_name}))")
 
     # Open figure window
     if plot_updates:
@@ -260,13 +249,13 @@ def angular_spectrum(
             # Loop over frequencies
             for f_index in range(len(f_vec_prop)):
                 # Compute wavenumber at driving frequency
-                k = 2 * np.pi * f_vec[f_index] / c0
+                k = real_dtype(2 * np.pi * f_vec[f_index] / c0)
 
                 # Compute wavenumber grid
-                kz = np.sqrt(k**2 - ((kx**2) + (ky**2)).astype(complex))
+                kz = np.sqrt((k**2 - ((kx**2) + (ky**2))).astype(complex_dtype))
 
                 # Compute spectral propagator (Eq. 6)
-                H = np.conj(np.exp(1j * z * kz))
+                H = np.conj(np.exp(complex_dtype(1j) * z * kz))
 
                 # Account for attenuation (Eq. 11)
                 if absorbing:
