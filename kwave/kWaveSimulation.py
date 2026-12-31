@@ -1144,7 +1144,7 @@ class kWaveSimulation(object):
             (k_dim == 1 and (pml_size.x * 2 > self.kgrid.Nx))
             or (k_dim == 2 and not is_axisymmetric and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y * 2 > kgrid_N[1])))
             or (k_dim == 2 and is_axisymmetric and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y > kgrid_N[1])))
-            or (k_dim == 3 and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.x * 2 > kgrid_N[1]) or (pml_size.z * 2 > kgrid_N[2])))
+            or (k_dim == 3 and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y * 2 > kgrid_N[1]) or (pml_size.z * 2 > kgrid_N[2])))
         ):
             raise ValueError("The size of the PML must be smaller than the size of the grid.")
 
