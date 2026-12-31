@@ -27,7 +27,7 @@ from kwave.utils.interp import interp_cart_data
 from kwave.utils.io import load_image
 from kwave.utils.mapgen import make_cart_circle, make_circle
 from kwave.utils.matrix import resize
-from kwave.utils.signals import add_noise
+from kwave.utils.signals import add_noise, reorder_binary_sensor_data
 
 _IMAGE_FILENAME = "EXAMPLE_source_two.bmp"
 _REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -41,19 +41,6 @@ def _find_image():
     if os.path.isfile(path):
         return path
     raise FileNotFoundError(f"Cannot find {_IMAGE_FILENAME} at {path}")
-
-
-def _simulate(kgrid, medium, source, sensor, quiet=True):
-    return kspaceFirstOrder(kgrid, medium, source, sensor, pml_inside=False, pml_size=20, smooth_p0=False, quiet=quiet)
-
-
-def _time_reverse(kgrid, medium, mask, recorded_pressure, quiet=True):
-    source = kSource()
-    source.p_mask = mask
-    source.p = np.flip(recorded_pressure, axis=1)
-    source.p_mode = "dirichlet"
-    sensor = kSensor(mask=mask, record=["p_final"])
-    return np.asarray(_simulate(kgrid, medium, source, sensor, quiet=quiet)["p_final"])
 
 
 # %%
@@ -87,9 +74,21 @@ def run(backend="python", device="cpu", quiet=True):
     sensor = kSensor(mask=mask, record=["p"])
     sensor_data = np.asarray(
         kspaceFirstOrder(
-            kgrid, medium, source, sensor, backend=backend, device=device, pml_inside=False, pml_size=20, smooth_p0=False, quiet=quiet
+            kgrid,
+            medium,
+            source,
+            sensor,
+            backend=backend,
+            device=device,
+            pml_inside=False,
+            pml_size=20,
+            smooth_p0=False,
+            quiet=quiet,
         )["p"]
     )
+    if backend == "cpp":
+        _, _, reorder_index = cart2grid(kgrid, mask, order="C")
+        sensor_data = reorder_binary_sensor_data(sensor_data, reorder_index)
     sensor_data = add_noise(sensor_data, 40, "peak")
 
     nx = ny = 300
@@ -99,12 +98,46 @@ def run(backend="python", device="cpu", quiet=True):
 
     binary_mask, _, reorder_index = cart2grid(kgrid_recon, mask, order="C")
     point_data = sensor_data[np.squeeze(reorder_index).astype(int) - 1]
-    p0_recon = _time_reverse(kgrid_recon, medium, binary_mask, point_data, quiet=quiet)
+    tr_source = kSource()
+    tr_source.p_mask = binary_mask
+    tr_source.p = np.flip(point_data, axis=1)
+    tr_source.p_mode = "dirichlet"
+    p0_recon = np.asarray(
+        kspaceFirstOrder(
+            kgrid_recon,
+            medium,
+            tr_source,
+            kSensor(mask=binary_mask, record=["p_final"]),
+            backend=backend,
+            device=device,
+            pml_inside=False,
+            pml_size=20,
+            smooth_p0=False,
+            quiet=quiet,
+        )["p_final"]
+    )
 
     radius_grid = round(SENSOR_RADIUS / kgrid_recon.dx)
     circle_mask = make_circle(Vector([nx, ny]), Vector([0, 0]), radius_grid, SENSOR_ANGLE).astype(bool)
     interp_data = interp_cart_data(kgrid_recon, sensor_data, mask, circle_mask)
-    p0_recon_interp = _time_reverse(kgrid_recon, medium, circle_mask, interp_data, quiet=quiet)
+    tr_source = kSource()
+    tr_source.p_mask = circle_mask
+    tr_source.p = np.flip(interp_data, axis=1)
+    tr_source.p_mode = "dirichlet"
+    p0_recon_interp = np.asarray(
+        kspaceFirstOrder(
+            kgrid_recon,
+            medium,
+            tr_source,
+            kSensor(mask=circle_mask, record=["p_final"]),
+            backend=backend,
+            device=device,
+            pml_inside=False,
+            pml_size=20,
+            smooth_p0=False,
+            quiet=quiet,
+        )["p_final"]
+    )
 
     return {
         "kgrid": kgrid,
@@ -153,7 +186,12 @@ if __name__ == "__main__":
     fig, ax = plt.subplots()
     ax.plot(np.squeeze(kgrid.y_vec) * 1e3, p0[i, :], "k--", label="Initial Pressure")
     ax.plot(np.squeeze(kgrid_recon.y_vec) * 1e3, result["p0_recon"][j, :], "r-", label="Point Reconstruction")
-    ax.plot(np.squeeze(kgrid_recon.y_vec) * 1e3, result["p0_recon_interp"][j, :], "b-", label="Interpolated Reconstruction")
+    ax.plot(
+        np.squeeze(kgrid_recon.y_vec) * 1e3,
+        result["p0_recon_interp"][j, :],
+        "b-",
+        label="Interpolated Reconstruction",
+    )
     ax.set_xlabel("y-position [mm]")
     ax.set_ylabel("Pressure")
     ax.set_ylim(0, 2.1)

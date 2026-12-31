@@ -25,15 +25,12 @@ class kGridMock(Mock):
         return super().__getattr__(name)
 
 
-def _matlab_cols_in_c_order(cart_data, mask):
-    cart_data = np.asarray(cart_data)
-    if cart_data.ndim == 1:
-        cart_data = cart_data[:, None]
+def _f_to_c_perm(mask):
     mask = np.asarray(mask) != 0
     f_coords = np.stack(np.unravel_index(np.flatnonzero(mask.ravel(order="F")), mask.shape, order="F"), axis=1)
     c_coords = np.stack(np.unravel_index(np.flatnonzero(mask.ravel(order="C")), mask.shape, order="C"), axis=1)
     lookup = {tuple(coord): i for i, coord in enumerate(f_coords)}
-    return cart_data[:, [lookup[tuple(coord)] for coord in c_coords]]
+    return np.array([lookup[tuple(coord)] for coord in c_coords])
 
 
 def test_grid2cart():
@@ -53,12 +50,17 @@ def test_grid2cart():
         cart_data = np.asarray(cart_data)
         if cart_data.ndim == 1:
             cart_data = cart_data[:, None]
-        expected_cart_data = _matlab_cols_in_c_order(expected_cart_data, grid_data)
+        perm = _f_to_c_perm(grid_data)
+        expected_cart_data = np.asarray(expected_cart_data)
+        if expected_cart_data.ndim == 1:
+            expected_cart_data = expected_cart_data[:, None]
+        expected_cart_data = expected_cart_data[:, perm]
+        expected_order_index = expected_order_index[perm]
 
         py_order_index = np.ravel_multi_index(tuple(np.asarray(order_index).T), np.asarray(grid_data).shape, order="F") + 1
 
         assert np.allclose(expected_cart_data, cart_data), f"Failed on example {i}"
-        assert np.array_equal(np.sort(expected_order_index), np.sort(py_order_index)), f"Failed on example {i}"
+        assert np.array_equal(expected_order_index, py_order_index), f"Failed on example {i}"
         record_reader.increment()
 
     logging.log(logging.INFO, "grid2cart(..) works as expected!")
