@@ -1,0 +1,46 @@
+import unittest
+
+import numpy as np
+
+from kwave.kgrid import kWaveGrid
+from kwave.kmedium import kWaveMedium
+from kwave.ksensor import kSensor
+from kwave.ksource import kSource
+from kwave.kWaveSimulation import kWaveSimulation
+from kwave.options.simulation_options import SimulationOptions
+
+
+class TestCuboidSensorMask(unittest.TestCase):
+    def test_2d_cuboid_indices_match_matlab_inclusive_corners(self):
+        N = [32, 32]
+        kgrid = kWaveGrid(N, [1e-4, 1e-4])
+        kgrid.makeTime(1500)
+        source = kSource()
+        source.p0 = np.zeros(N)
+        source.p0[8, 8] = 1
+        corners = np.array([[5], [6], [10], [12]])
+        sensor = kSensor(mask=corners)
+        options = SimulationOptions(pml_inside=True, pml_size=4, smooth_p0=False)
+        sim = kWaveSimulation(kgrid, source, sensor, kWaveMedium(sound_speed=1500), options)
+        sim.input_checking("kspaceFirstOrder2D")
+
+        expected = np.zeros(N, dtype=bool)
+        expected[4:10, 5:12] = True
+        np.testing.assert_array_equal(sim.sensor.mask.astype(bool), expected)
+        self.assertEqual(np.size(sim.sensor_mask_index), 42)
+
+    def test_binary_mask_on_nx4_grid_is_not_cuboid(self):
+        N = [4, 64]
+        kgrid = kWaveGrid(N, [1e-4, 1e-4])
+        kgrid.makeTime(1500)
+        source = kSource()
+        source.p0 = np.zeros(N)
+        source.p0[1, 4] = 1
+        mask = np.zeros(N)
+        mask[2, 8] = 1
+        sensor = kSensor(mask=mask)
+        options = SimulationOptions(pml_inside=True, pml_size=1, smooth_p0=False)
+        sim = kWaveSimulation(kgrid, source, sensor, kWaveMedium(sound_speed=1500), options)
+        self.assertFalse(sim.cuboid_corners)
+        sim.input_checking("kspaceFirstOrder2D")
+        self.assertEqual(np.size(sim.sensor_mask_index), 1)
