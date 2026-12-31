@@ -1,10 +1,13 @@
-"""Write docs/_figures/pml.png, pml.gif, and pml_late.png."""
+"""Write pml.png, pml.gif, and pml_late.png next to this script."""
 
 from pathlib import Path
 
+import matplotlib
+
+matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.animation import PillowWriter
 from PIL import Image
 
 from kwave.data import Vector
@@ -49,14 +52,30 @@ def pressure_axes():
         ax.set_title(title)
         images.append(im)
     fig.colorbar(images[0], ax=axes, label="p (Pa)", fraction=0.046, pad=0.04)
-    clock = fig.suptitle("t = 0.0 us", fontsize=10)
+    clock = fig.suptitle("t = 0.0 µs", fontsize=10)
     return fig, images, clock
 
 
 def show_frame(images, clock, p_wrap, p_pml, step, dt):
     images[0].set_data(p_wrap[:, :, step].T)
     images[1].set_data(p_pml[:, :, step].T)
-    clock.set_text(f"t = {step * dt * 1e6:.1f} us")
+    clock.set_text(f"t = {step * dt * 1e6:.1f} µs")
+
+
+def grab_rgb(fig):
+    fig.canvas.draw()
+    return Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy())
+
+
+def save_gif(frames, path):
+    """Quantize every frame to one 256-colour palette built from the whole clip."""
+    width, height = frames[0].size
+    sheet = Image.new("RGB", (width, height * len(frames)))
+    for i, frame in enumerate(frames):
+        sheet.paste(frame, (0, i * height))
+    palette = sheet.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
+    indexed = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
+    indexed[0].save(path, save_all=True, append_images=indexed[1:], duration=int(1000 / FPS), loop=0, optimize=True)
 
 
 def save_profile(dt):
@@ -78,23 +97,15 @@ def save_profile(dt):
 def save_gif_and_late(p_wrap, p_pml, dt):
     steps = np.linspace(0, p_wrap.shape[-1] - 1, N_FRAMES, dtype=int)
     fig, images, clock = pressure_axes()
+    frames = []
+    for step in steps:
+        show_frame(images, clock, p_wrap, p_pml, int(step), dt)
+        frames.append(grab_rgb(fig))
     gif = HERE / "pml.gif"
-    writer = PillowWriter(fps=FPS)
-    with writer.saving(fig, gif, dpi=100):
-        for step in steps:
-            show_frame(images, clock, p_wrap, p_pml, int(step), dt)
-            writer.grab_frame()
-    show_frame(images, clock, p_wrap, p_pml, int(steps[-1]), dt)
+    save_gif(frames, gif)
     late = HERE / "pml_late.png"
     fig.savefig(late, dpi=120)
     plt.close(fig)
-
-    frames = []
-    with Image.open(gif) as im:
-        for i in range(im.n_frames):
-            im.seek(i)
-            frames.append(im.convert("RGB").convert("P", palette=Image.ADAPTIVE, colors=128))
-    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=int(1000 / FPS), loop=0, optimize=True)
     return gif, late
 
 

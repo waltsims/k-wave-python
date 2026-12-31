@@ -99,3 +99,21 @@ autodoc_class_signature = "separated"
 
 # Remove module name from object names
 add_module_names = False
+
+
+def _generate_figures(app):
+    """Run every docs/_figures/*_figure.py script before the build reads sources."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    figures = Path(app.confdir) / "_figures"
+    started = time.perf_counter()
+    for script in sorted(figures.glob("*_figure.py")):
+        subprocess.run([sys.executable, str(script)], check=True)
+    print(f"generated docs figures in {time.perf_counter() - started:.1f}s")
+
+
+def setup(app):
+    app.connect("builder-inited", _generate_figures)

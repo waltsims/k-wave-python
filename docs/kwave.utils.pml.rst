@@ -31,9 +31,11 @@ the inner edge on the right. On the non-staggered grid the absorption
    \alpha_R(n) = \alpha_\mathrm{pml}\,\frac{c_\mathrm{ref}}{\Delta x}
    \left(\frac{n}{N_\mathrm{pml}}\right)^4.
 
-On the staggered grid the same ramps are evaluated half a point further out,
-at :math:`n + 1/2`. The outer staggered sample therefore sits slightly above
-:math:`\alpha_\mathrm{pml}\, c_\mathrm{ref}/\Delta x`.
+On the staggered grid the same ramps are evaluated at :math:`n + 1/2`.
+This moves the left samples half a point inward and the right samples half a
+point outward. The outer staggered sample is therefore slightly below
+:math:`\alpha_\mathrm{pml}\, c_\mathrm{ref}/\Delta x` on the left and slightly
+above it on the right.
 
 Each half-step multiplies the split density, and the staggered velocity, by
 
