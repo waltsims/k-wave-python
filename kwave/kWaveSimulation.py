@@ -1295,7 +1295,7 @@ class kWaveSimulation(object):
                         temp_mask = np.zeros_like(self.kgrid.k, dtype=bool)
                         temp_mask[cuboid_slices(self.record.cuboid_corners_list[:, cuboid_index], self.kgrid.dim)] = 1
                         self.sensor_mask_index.append(matlab_find(temp_mask))
-                    self.sensor_mask_index = np.array(self.sensor_mask_index)
+                    self.sensor_mask_index = np.vstack(self.sensor_mask_index)
 
                     # cleanup unused variables
                     del temp_mask
