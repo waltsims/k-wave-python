@@ -4,11 +4,12 @@ import socket
 from datetime import datetime
 from typing import Optional
 
-import cv2
 import h5py
 import numpy as np
+from PIL import Image
 
 import kwave
+
 from .conversion import cast_to_type
 from .data import get_date_string
 from .dotdictionary import dotdict
@@ -197,7 +198,7 @@ def write_attributes(filename: str, file_description: Optional[str] = None) -> N
 
     Args:
         filename: The name of the HDF5 file.
-        file_description: The description of the file. If not provided, a default description
+        file_description: The description of the file. If not provided, a default file description
             will be used.
 
     """
@@ -205,7 +206,7 @@ def write_attributes(filename: str, file_description: Optional[str] = None) -> N
     # get literals
     h5_literals = get_h5_literals()
 
-    # get computer infor
+    # get computer info
     comp_info = dotdict(
         {
             "date": datetime.now().strftime("%d-%b-%Y"),
@@ -232,7 +233,7 @@ def write_attributes(filename: str, file_description: Optional[str] = None) -> N
         attributes = {
             h5_literals.FILE_MAJOR_VER_ATT_NAME: h5_literals.HDF_FILE_MAJOR_VERSION,
             h5_literals.FILE_MINOR_VER_ATT_NAME: h5_literals.HDF_FILE_MINOR_VERSION,
-            h5_literals.CREATED_BY_ATT_NAME: f"k-Wave {kwave.VERSION}",
+            h5_literals.CREATED_BY_ATT_NAME: f"k-Wave {kwave.__version__}",
             h5_literals.FILE_DESCR_ATT_NAME: file_description,
             h5_literals.FILE_TYPE_ATT_NAME: h5_literals.HDF_INPUT_FILE,
             h5_literals.FILE_CREATION_DATE_ATT_NAME: get_date_string(),
@@ -478,16 +479,15 @@ def assign_str_attr(attrs, attr_name, attr_val):
     attrs.create(attr_name, attr_val, None, dtype=f"<S{len(attr_val)}")
 
 
-def load_image(path, is_gray):
-    if is_gray:
-        img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-    else:
-        img = cv2.imread(path, cv2.IMREAD_COLOR)
+def load_image(path, is_gray=True):
+    if not is_gray:
         raise NotImplementedError
-        # im = squeeze(double(im(:, :, 1)) + double(im(:, :, 2)) + double(im(:, :, 3)));
-    img = img.astype(float)
-
-    # scale pixel values from 0 -> 1
+    im = Image.open(path)
+    pixels = np.asarray(im)
+    if np.issubdtype(pixels.dtype, np.uint16) and pixels.ndim == 2:
+        img = (pixels >> 8).astype(float)
+    else:
+        img = np.array(im.convert("L"), dtype=float)
     img = img.max() - img
     img = img * (1 / img.max())
     return img

@@ -1,26 +1,28 @@
 name: test_optional_requirements
 
 on:
-  push:
-    paths:
-      - 'pyproject.toml'
   pull_request:
-    paths:
-      - 'pyproject.toml'
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     test_install:
         strategy:
             matrix:
-                os: [ "windows-latest", "ubuntu-latest" , "macos-latest"]
-                python-version: [ "3.9", "3.10", "3.11", "3.12" ]
+                os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["windows-latest", "ubuntu-latest", "macos-latest"]') }}
+                python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.10", "3.11", "3.12", "3.13"]') }}
                 extra_requirements: [ "test", "examples", "docs", "dev", "all" ]
         runs-on: ${{matrix.os}}
         steps:
-            - uses: actions/checkout@v4
+            - uses: actions/checkout@v7
             # Pull the cache based on the hash value
             - name: Set up Python ${{ matrix.python-version }}
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: ${{ matrix.python-version }}
                   cache: 'pip'

@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 from tempfile import gettempdir
-from typing import List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, List, Optional
 
 import numpy as np
 
@@ -109,8 +109,8 @@ class SimulationOptions(object):
     radial_symmetry: str = "WSWA-FFT"
     multi_axial_PML_ratio: float = 0.1
     data_path: Optional[str] = field(default_factory=lambda: gettempdir())
-    output_filename: Optional[str] = field(default_factory=lambda: f"{get_date_string()}_kwave_input.h5")
-    input_filename: Optional[str] = field(default_factory=lambda: f"{get_date_string()}_kwave_output.h5")
+    input_filename: Optional[str] = field(default_factory=lambda: f"{get_date_string()}_kwave_input.h5")
+    output_filename: Optional[str] = field(default_factory=lambda: f"{get_date_string()}_kwave_output.h5")
     pml_x_alpha: Optional[float] = None
     pml_y_alpha: Optional[float] = None
     pml_z_alpha: Optional[float] = None
@@ -211,9 +211,7 @@ class SimulationOptions(object):
                 * data_cast: String input of the data type that variables are cast to before computation.
                              For example, setting to 'single' will speed up the computation time
                              (due to the improved efficiency of fftn and ifftn for this data type) at the expense
-                             of a loss in precision. This variable is also useful for utilising GPU parallelisation
-                             through libraries such as the Parallel Computing Toolbox
-                             by setting 'data_cast' to 'gpuArray-single' (default = 'off').
+                             of a loss in precision (default = 'off').
                 * data_recast: Boolean controlling whether the output data is cast back to double precision.
                                If set to false, sensor_data will be returned in
                                the data format set using the 'data_cast' option.
@@ -305,7 +303,7 @@ class SimulationOptions(object):
             elif kgrid.dim == 2:
                 options.pml_x_alpha = val[0]
                 options.pml_y_alpha = val[-1]
-            elif kgrid.dim == 2:
+            elif kgrid.dim == 3:
                 options.pml_x_alpha = val[0]
                 options.pml_y_alpha = val[len(val) // 2]
                 options.pml_z_alpha = val[-1]

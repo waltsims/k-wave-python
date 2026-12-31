@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from kwave.data import Vector, FlexibleVector
+from kwave.data import FlexibleVector, Vector
 from kwave.enums import DiscreteCosine, DiscreteSine
 from kwave.utils import matlab
 from kwave.utils.math import largest_prime_factor
@@ -108,7 +108,7 @@ class kWaveGrid(object):
     @t_array.setter
     def t_array(self, t_array):
         # check for 'auto' input
-        if t_array == "auto":
+        if isinstance(t_array, str) and t_array == "auto":
             # set values to auto
             self.Nt = "auto"
             self.dt = "auto"

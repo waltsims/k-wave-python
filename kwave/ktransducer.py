@@ -1,5 +1,6 @@
-import numpy as np
 import logging
+
+import numpy as np
 
 from kwave.kgrid import kWaveGrid
 from kwave.ksensor import kSensor
@@ -303,7 +304,7 @@ class NotATransducer(kSensor):
     @property
     def mask(self):
         """
-        Allow mask query to allow compatability with regular sensor structure - return the active sensor mask
+        Allow mask query to allow compatibility with regular sensor structure - return the active sensor mask
 
         """
 
@@ -644,7 +645,7 @@ class NotATransducer(kSensor):
             ].min()  # -1s compatibility
         else:
             mask[unflatten_matlab_mask(mask, active_elements_index - 1)] += self.stored_beamforming_delays_offset  # -1s compatibility
-        return mask.astype(np.uint8)
+        return mask.astype(np.uint16)
 
     @property
     def elevation_beamforming_delays(self):
@@ -714,6 +715,9 @@ class NotATransducer(kSensor):
                     )
                     * apodization[element_index]
                 )
+            else:
+                # No delay — still apply apodization weight
+                sensor_data[element_index, :] *= apodization[element_index]
 
         # Form the line summing across the elements
         line = np.sum(sensor_data, axis=0)
@@ -724,7 +728,7 @@ class NotATransducer(kSensor):
         if sensor_data.shape[0] != (self.number_active_elements * self.transducer.element_width * self.transducer.element_length):
             raise ValueError(
                 "The number of time series in the input sensor_data must "
-                "match the number of grid points in the active tranducer elements."
+                "match the number of grid points in the active transducer elements."
             )
 
         # get index of which element each time series belongs to

@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -59,7 +59,7 @@ class kSource(object):
     @p0.setter
     def p0(self, val):
         # check size and contents
-        if len(val) == 0 or np.sum(val != 0) == 0:
+        if len(val) == 0:
             # if the initial pressure is empty, remove field
             self._p0 = None
         else:
@@ -209,18 +209,6 @@ class kSource(object):
                 if (self.flag_ux and (ux_size > 1)) or (self.flag_uy and (uy_size > 1)) or (self.flag_uz and (uz_size > 1)):
                     if (
                         (self.flag_ux and (ux_size != u_sum))
-                        and (self.flag_uy and (uy_size != u_sum))
-                        or (self.flag_uz and (uz_size != u_sum))
-                    ):
-                        raise ValueError(
-                            "The number of time series in source.ux (etc) " "must match the number of source elements in source.u_mask."
-                        )
-
-                # if more than one time series is given, check the number of time
-                # series given matches the number of source elements
-                if (self.flag_ux and (ux_size > 1)) or (self.flag_uy and (uy_size > 1)) or (self.flag_uz and (uz_size > 1)):
-                    if (
-                        (self.flag_ux and (ux_size != u_sum))
                         or (self.flag_uy and (uy_size != u_sum))
                         or (self.flag_uz and (uz_size != u_sum))
                     ):
@@ -230,123 +218,9 @@ class kSource(object):
             else:
                 raise NotImplementedError
 
-                # check the source labels are monotonic, and start from 1
-                # if (sum(u_unique(2:end) - u_unique(1:end-1)) != (numel(u_unique) - 1)) or (~any(u_unique == 1))
-                if eng.eval("(sum(u_unique(2:end) - " "u_unique(1:end-1)) ~= " "(numel(u_unique) - 1)) " "|| " "(~any(u_unique == 1))"):
-                    raise ValueError(
-                        "If using a labelled source.u_mask, " "the source labels must be monotonically increasing and start from 1."
-                    )
-
-                # if more than one time series is given, check the number of time
-                # series given matches the number of source elements
-                # if (flgs.source_ux and (size(source.ux, 1) != (numel(u_unique) - 1))) or
-                #   (flgs.source_uy and (size(source.uy, 1) != (numel(u_unique) - 1))) or
-                #   (flgs.source_uz and (size(source.uz, 1) != (numel(u_unique) - 1)))
-                if eng.eval(
-                    "(flgs.source_ux && (size(source.ux, 1) ~= (numel(u_unique) - 1))) "
-                    "|| (flgs.source_uy && (size(source.uy, 1) ~= (numel(u_unique) - 1))) "
-                    "|| "
-                    "(flgs.source_uz && (size(source.uz, 1) ~= (numel(u_unique) - 1)))"
-                ):
-                    raise ValueError(
-                        "The number of time series in source.ux (etc) "
-                        "must match the number of labelled source elements in source.u_mask."
-                    )
-
-        # check for time varying stress source input and set source flag
+        # stress sources are not implemented
         if any([(getattr(self, k) is not None) for k in ["sxx", "syy", "szz", "sxy", "sxz", "syz", "s_mask"]]):
-            # force s_mask to be given
-            enforce_fields(self, "s_mask")
-
-            # check mask is the correct size
-            # if (numDim(source.s_mask) != kgrid.dim) or (all(size(source.s_mask) != size(kgrid.k)))
-            if eng.eval("(numDim(source.s_mask) ~= kgrid.dim) || (all(size(source.s_mask) ~= size(kgrid.k)))"):
-                raise ValueError("source.s_mask must be the same size as the computational grid.")
-
-            # check mask is not empty
-            assert np.array(eng.getfield(source, "s_mask")) != 0, "source.s_mask must be a binary grid with at least one element set to 1."
-
-            # check the source mode input is valid
-            if eng.isfield(source, "s_mode"):
-                assert eng.getfield(source, "s_mode") in [
-                    "additive",
-                    "dirichlet",
-                ], "source.s_mode must be set to ''additive'' or ''dirichlet''."
-            else:
-                eng.setfield(source, "s_mode", self.SOURCE_S_MODE_DEF)
-
-            # set source flgs to the length of the sources, this allows the
-            # inputs to be defined independently and be of any length
-            if self.sxx is not None and self_sxx > k_Nt:
-                logging.log(logging.WARN, "  source.sxx has more time points than kgrid.Nt," " remaining time points will not be used.")
-            if self.syy is not None and self_syy > k_Nt:
-                logging.log(logging.WARN, "  source.syy has more time points than kgrid.Nt," " remaining time points will not be used.")
-            if self.szz is not None and self_szz > k_Nt:
-                logging.log(logging.WARN, "  source.szz has more time points than kgrid.Nt," " remaining time points will not be used.")
-            if self.sxy is not None and self_sxy > k_Nt:
-                logging.log(logging.WARN, "  source.sxy has more time points than kgrid.Nt," " remaining time points will not be used.")
-            if self.sxz is not None and self_sxz > k_Nt:
-                logging.log(logging.WARN, "  source.sxz has more time points than kgrid.Nt," " remaining time points will not be used.")
-            if self.syz is not None and self_syz > k_Nt:
-                logging.log(logging.WARN, "  source.syz has more time points than kgrid.Nt," " remaining time points will not be used.")
-
-            # create an indexing variable corresponding to the location of all
-            # the source elements
             raise NotImplementedError
-
-            # check if the mask is binary or labelled
-            "s_unique = unique(source.s_mask);"
-
-            # create a second indexing variable
-            if eng.eval("numel(s_unique) <= 2 && sum(s_unique) == 1"):
-                s_mask = eng.getfield(source, "s_mask")
-                s_mask_sum = np.array(s_mask).sum()
-
-                # if more than one time series is given, check the number of time
-                # series given matches the number of source elements
-                if (
-                    (self.source_sxx and (eng.eval("length(source.sxx(:,1)) > 1))")))
-                    or (self.source_syy and (eng.eval("length(source.syy(:,1)) > 1))")))
-                    or (self.source_szz and (eng.eval("length(source.szz(:,1)) > 1))")))
-                    or (self.source_sxy and (eng.eval("length(source.sxy(:,1)) > 1))")))
-                    or (self.source_sxz and (eng.eval("length(source.sxz(:,1)) > 1))")))
-                    or (self.source_syz and (eng.eval("length(source.syz(:,1)) > 1))")))
-                ):
-                    if (
-                        (self.source_sxx and (eng.eval("length(source.sxx(:,1))") != s_mask_sum))
-                        or (self.source_syy and (eng.eval("length(source.syy(:,1))") != s_mask_sum))
-                        or (self.source_szz and (eng.eval("length(source.szz(:,1))") != s_mask_sum))
-                        or (self.source_sxy and (eng.eval("length(source.sxy(:,1))") != s_mask_sum))
-                        or (self.source_sxz and (eng.eval("length(source.sxz(:,1))") != s_mask_sum))
-                        or (self.source_syz and (eng.eval("length(source.syz(:,1))") != s_mask_sum))
-                    ):
-                        raise ValueError(
-                            "The number of time series in source.sxx (etc) " "must match the number of source elements in source.s_mask."
-                        )
-
-            else:
-                # check the source labels are monotonic, and start from 1
-                # if (sum(s_unique(2:end) - s_unique(1:end-1)) != (numel(s_unique) - 1)) or (~any(s_unique == 1))
-                if eng.eval("(sum(s_unique(2:end) - s_unique(1:end-1)) ~= " "(numel(s_unique) - 1)) || (~any(s_unique == 1))"):
-                    raise ValueError(
-                        "If using a labelled source.s_mask, " "the source labels must be monotonically increasing and start from 1."
-                    )
-
-                numel_s_unique = eng.eval("numel(s_unique) - 1;")
-                # if more than one time series is given, check the number of time
-                # series given matches the number of source elements
-                if (
-                    (self.source_sxx and (eng.eval("size(source.sxx, 1)") != numel_s_unique))
-                    or (self.source_syy and (eng.eval("size(source.syy, 1)") != numel_s_unique))
-                    or (self.source_szz and (eng.eval("size(source.szz, 1)") != numel_s_unique))
-                    or (self.source_sxy and (eng.eval("size(source.sxy, 1)") != numel_s_unique))
-                    or (self.source_sxz and (eng.eval("size(source.sxz, 1)") != numel_s_unique))
-                    or (self.source_syz and (eng.eval("size(source.syz, 1)") != numel_s_unique))
-                ):
-                    raise ValueError(
-                        "The number of time series in source.sxx (etc) "
-                        "must match the number of labelled source elements in source.u_mask."
-                    )
 
     @property
     def flag_ux(self):
@@ -362,7 +236,7 @@ class kSource(object):
     @property
     def flag_uy(self):
         """
-        Get the length of the sources in X-direction, this allows the
+        Get the length of the sources in Y-direction, this allows the
         inputs to be defined independently and be of any length
 
         Returns:
@@ -373,7 +247,7 @@ class kSource(object):
     @property
     def flag_uz(self):
         """
-        Get the length of the sources in X-direction, this allows the
+        Get the length of the sources in Z-direction, this allows the
         inputs to be defined independently and be of any length
 
         Returns:

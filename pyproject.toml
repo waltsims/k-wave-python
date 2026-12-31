@@ -5,16 +5,16 @@ build-backend = "hatchling.build"
 [project]
 name = "k-Wave-python"
 dynamic = ["version"]
-description = "Acoustics toolbox for time domain acoustic and ultrasound simulations in complex and tissue-realistic media."
+description = "Acoustics toolbox for time-domain acoustic and ultrasound simulations in complex and tissue-realistic media."
 readme = "docs/README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
     { name = "Farid Yagubbayli", email = "farid.yagubbayli@tum.de" },
-    { name = "Walter Simson", email = "walter.simson@tum.de"}
+    { name = "Walter Simson", email = "walter.a.simson@gmail.com"}
 ]
 maintainers = [
-    { name = "Walter Simson", email = "walter.simson@tum.de" },
+    { name = "Walter Simson", email = "walter.a.simson@gmail.com" },
     { name = "Farid Yagubbayli", email = "farid.yagubbayli@tum.de" },
     { name = "David Sinden", email = "david.sinden@mevis.fraunhofer.de" }
 ]
@@ -24,14 +24,16 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 dependencies = [
-    "h5py==3.11.0",
-    "scipy==1.13.1",
-    "opencv-python==4.10.0.84",
-    "deepdiff==7.0.1",
-    "matplotlib==3.9.0",
-    "numpy>=1.22.2,<1.27.0",
-    "beartype==0.18.5",
-    "jaxtyping==0.2.30"
+    "h5py==3.16.0",
+    "scipy==1.15.3",
+    "pillow==12.3.0",
+    "deepdiff==9.1.0",
+    "numpy>=1.22.2,<2.3.0",
+    "matplotlib==3.10.9",
+    "beartype==0.23.1",
+    "jaxtyping==0.3.7",
+    "deprecated>=1.2.14",
+    "tqdm>=4.60"
 ]
 
 [project.urls]
@@ -42,16 +44,22 @@ Bug-tracker = "https://github.com/waltsims/k-wave-python/issues"
 
 [project.optional-dependencies]
 test = ["pytest",
-        "coverage==7.5.3",
+        "pytest-xdist",
+        "coverage==7.16.2",
         "phantominator",
-        "requests==2.32.3"]
-example = ["gdown==5.2.0"]
-docs = [ "sphinx-mdinclude==0.6.1",
+        "testfixtures==8.3.0",
+        "requests==2.34.2",
+        "psutil>=5.9"]
+example = ["gdown==7.0.1"]
+benchmark = ["psutil>=5.9"]
+docs = [ "sphinx<9",
+    "sphinx-mdinclude==0.6.2",
     "sphinx-copybutton==0.5.2",
-    "sphinx-tabs==3.4.5",
-    "sphinx-toolbox==3.5.0",
-    "furo==2024.5.6"]
-dev = ["pre-commit==3.7.1"]
+    "sphinx-tabs==3.5.0",
+    "sphinx-toolbox==4.4.0",
+    "furo==2025.12.19"]
+dev = ["pre-commit==4.6.2"]
+gpu = ["cupy-cuda12x[ctk]"]
 
 [tool.hatch.version]
 path = "kwave/__init__.py"
@@ -75,8 +83,15 @@ exclude = [
     "*.mat",
 ]
 
-[tools.pytest.ini_options]
+[tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: MATLAB-reference integration tests (require collected values)"]
+filterwarnings = [
+    "error::DeprecationWarning",
+    "error::PendingDeprecationWarning",
+    "ignore::deprecation.DeprecatedWarning",
+    "ignore::DeprecationWarning:kwave"
+]
 
 [tool.coverage.run]
 branch = true
@@ -94,6 +109,13 @@ omit = [
 line-length = 140
 # F821 needed to avoid false-positives in nested functions, F722 due to jaxtyping 
 lint.ignore = ["F821", "F722"]
+lint.select = ["NPY201", "I"]
+
+# Configure isort rules
+[tool.ruff.lint.isort]
+known-first-party = ["kwave", "examples"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+
 [tool.ruff.lint.per-file-ignores]
 # ksource.py contains a lot of non-ported Matlab code that is not usable.
 "kwave/ksource.py" = ["F821"]
@@ -103,3 +125,8 @@ lint.ignore = ["F821", "F722"]
 "kwave/options/__init__.py" = ["F401"]
 # Fix in the future => E731: Do not assign a `lambda` expression, use a `def`
 "kwave/utils/mapgen.py" = ["E731"]
+
+[dependency-groups]
+dev = [
+    "pytest-cov>=7.1.0",
+]

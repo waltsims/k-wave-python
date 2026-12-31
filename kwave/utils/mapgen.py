@@ -1,25 +1,27 @@
 import logging
 import math
-from math import floor
 import warnings
+from math import floor
 
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy
-from scipy import optimize
 from beartype import beartype as typechecker
-from beartype.typing import Union, List, Tuple, cast, Optional
-from jaxtyping import Float, Complex, Int, Real, Integer
-
-from .conversion import db2neper, neper2db
-from .data import scale_SI
-from .math import cosd, sind, Rz, Ry, Rx, compute_linear_transform
-from .matlab import matlab_assign, matlab_find, ind2sub, sub2ind
-from .matrix import max_nd
-from .tictoc import TicToc
-from ..data import Vector
+from beartype.typing import List, Optional, Tuple, Union, cast
+from jaxtyping import Complex, Float, Int, Integer, Real
+from scipy import optimize
+from scipy.spatial.transform import Rotation
 
 import kwave.utils.typing as kt
+from kwave.utils.math import compute_linear_transform, compute_rotation_between_vectors
+
+from ..data import Vector
+from .conversion import db2neper, neper2db
+from .data import scale_SI
+from .math import Rx, Ry, Rz, compute_linear_transform, cosd, sind
+from .matlab import ind2sub, matlab_assign, matlab_find, sub2ind
+from .matrix import max_nd
+from .tictoc import TicToc
 
 # GLOBALS
 # define literals (ref: http://www.wolframalpha.com/input/?i=golden+angle)
@@ -933,7 +935,7 @@ def create_pixel_dim(Nx: int, origin_size: float, shift: float) -> Tuple[np.ndar
 
         # pixel numbering has a double centre point
         else:
-            nx = np.hstack([np.arange(-Nx / 2 + 1, 0 + 1, 1), np.arange(0, -Nx / 2 - 1 + 1, 1)])
+            nx = np.hstack([np.arange(-Nx / 2 + 1, 0 + 1, 1), np.arange(0, Nx / 2 - 1 + 1, 1)])
 
     # grid dimension has an odd number of points
     else:
@@ -963,7 +965,10 @@ def make_line_straight(
 
     if np.all(a == b):
         raise ValueError("The first and last points cannot be the same.")
-    if not (0 <= a).all() or not (b < grid_size).all():
+    # a and b must be within the grid
+    xx = np.array([a[0], b[0]], dtype=int)
+    yy = np.array([a[1], b[1]], dtype=int)
+    if np.any(a < 0) or np.any(b < 0) or np.any(xx > grid_size.x - 1) or np.any(yy > grid_size.y - 1):
         raise ValueError("Both the start and end points must lie within the grid.")
 
     line = np.zeros(grid_size, dtype=bool)  # Initialize the grid to hold the line
@@ -971,10 +976,14 @@ def make_line_straight(
     c = a[1] - m * a[0] if np.isfinite(m) else 0  # Calculate y-intercept if m is finite
 
     # Generate line points based on slope
-    if abs(m) < 1 or np.isinf(m):  # Handle more horizontal or perfectly vertical lines
+    if np.isinf(m):  # Handle perfectly vertical lines
+        y_start, y_end = sorted([a[1], b[1]])
+        for y in range(y_start, y_end + 1):
+            line[a[0], y] = True
+    elif abs(m) < 1:  # Handle more horizontal lines
         x_start, x_end = sorted([a[0], b[0]])
         for x in range(x_start, x_end + 1):
-            y = round(m * x + c) if np.isfinite(m) else a[1]
+            y = round(m * x + c)
             line[x, y] = True
     else:  # Handle more vertical lines
         y_start, y_end = sorted([a[1], b[1]])
@@ -1014,13 +1023,19 @@ def make_line_angled(
     line_length = 0
 
     if abs(angle) == np.pi:
-        # Calculate and draw the line to the maximum allowed y position within the grid and line length constraints
-        max_y = min(y + linelength, grid_size.y)
-        line[x - 1, y : max_y - 1] = True
+        while line_length < linelength:
+            # next point
+            y = y + 1
 
-        # Update y to the last position and calculate the actual length of the line
-        y = max_y - 1
-        line_length = np.hypot(x - startpoint[0], y - startpoint[1])
+            # stop the points incrementing at the edges
+            if y > grid_size.y:
+                break
+
+            # add the point to the line
+            line[x - 1, y - 1] = 1
+
+            # calculate the current length of the line
+            line_length = np.sqrt((x - startpoint[0]) ** 2 + (y - startpoint[1]) ** 2)
 
     elif (angle < np.pi) and (angle > np.pi / 2):
         # define the equation of the line
@@ -1035,11 +1050,11 @@ def make_line_angled(
             # find the point closest to the line
             true_y = m * poss_x + c
             diff = (poss_y - true_y) ** 2
-            index = matlab_find(diff == min(diff))[0]
+            index = np.argmin(diff)
 
             # the next point
-            x = poss_x[index[0] - 1]
-            y = poss_y[index[0] - 1]
+            x = poss_x[index]
+            y = poss_y[index]
 
             # stop the points incrementing at the edges
             if (x < 0) or (y > grid_size.y - 1):
@@ -1079,11 +1094,11 @@ def make_line_angled(
             # find the point closest to the line
             true_y = m * poss_x + c
             diff = (poss_y - true_y) ** 2
-            index = matlab_find(diff == min(diff))[0]
+            index = np.argmin(diff)
 
             # the next point
-            x = poss_x[index[0] - 1]
-            y = poss_y[index[0] - 1]
+            x = poss_x[index]
+            y = poss_y[index]
 
             # stop the points incrementing at the edges
             if (x < 1) or (y < 1):
@@ -1123,11 +1138,11 @@ def make_line_angled(
             # find the point closest to the line
             true_y = m * poss_x + c
             diff = (poss_y - true_y) ** 2
-            index = matlab_find(diff == min(diff))[0]
+            index = np.argmin(diff)
 
             # the next point
-            x = poss_x[index[0] - 1]
-            y = poss_y[index[0] - 1]
+            x = poss_x[index]
+            y = poss_y[index]
 
             # stop the points incrementing at the edges
             if (x > grid_size.x) or (y < 1):
@@ -1167,11 +1182,11 @@ def make_line_angled(
             # find the point closest to the line
             true_y = m * poss_x + c
             diff = (poss_y - true_y) ** 2
-            index = matlab_find(diff == min(diff))[0]
+            index = np.argmin(diff)
 
             # the next point
-            x = poss_x[index[0] - 1]
-            y = poss_y[index[0] - 1]
+            x = poss_x[index]
+            y = poss_y[index]
 
             # stop the points incrementing at the edges
             if (x > grid_size.x) or (y > grid_size.y):
@@ -1602,30 +1617,33 @@ def make_bowl(
     # find the grid point that corresponds to the outside of the bowl in the
     # first dimension in both directions (the index gives the distance along
     # this dimension)
-    value_forw, index_forw = pixel_map.min(axis=0), pixel_map.argmin(axis=0)
-    value_back, index_back = np.flip(pixel_map, axis=0).min(axis=0), np.flip(pixel_map, axis=0).argmin(axis=0)
+    value_forw = pixel_map.min(axis=0)
+    index_forw = pixel_map.argmin(axis=0)
 
-    # extract the linear index in the y-z plane of the values that lie on the
-    # bowl surface
-    yz_ind_forw = matlab_find(value_forw < THRESHOLD)
-    yz_ind_back = matlab_find(value_back < THRESHOLD)
+    # For the backward direction
+    pixel_map_flipped_x = np.flip(pixel_map, axis=0)
+    value_back = pixel_map_flipped_x.min(axis=0)
+    index_back = pixel_map_flipped_x.argmin(axis=0)
+
+    # extract the y-z subscript indices of the values that lie on the bowl surface
+    y_coords_forw, z_coords_forw = np.where(value_forw < THRESHOLD)
+    y_coords_back, z_coords_back = np.where(value_back < THRESHOLD)
 
     # use these subscripts to extract the x-index of the grid points that lie
     # on the bowl surface
-    x_ind_forw = index_forw.flatten(order="F")[yz_ind_forw - 1] + 1
-    x_ind_back = index_back.flatten(order="F")[yz_ind_back - 1] + 1
+    x_ind_forw = index_forw[y_coords_forw, z_coords_forw]
 
-    # convert the linear index to equivalent subscript values
-    y_ind_forw, z_ind_forw = ind2sub([Ny, Nz], yz_ind_forw)
-    y_ind_back, z_ind_back = ind2sub([Ny, Nz], yz_ind_back)
-
-    # combine x-y-z indices into a linear index
-    linear_index_forw = sub2ind([Nx, Ny, Nz], x_ind_forw - 1, y_ind_forw - 1, z_ind_forw - 1) + 1
-    linear_index_back = sub2ind([Nx, Ny, Nz], Nx - x_ind_back, y_ind_back - 1, z_ind_back - 1) + 1
+    # For the backward direction, x-indices are initially from the flipped map
+    x_ind_back_flipped = index_back[y_coords_back, z_coords_back]
+    # Convert flipped indices to original 0-based coordinates
+    x_ind_back = (Nx - 1) - x_ind_back_flipped
 
     # assign these values to the bowl
-    bowl_sm = matlab_assign(bowl_sm, linear_index_forw - 1, 1)
-    bowl_sm = matlab_assign(bowl_sm, linear_index_back - 1, 1)
+    if x_ind_forw.size > 0:  # Check if any points were found
+        bowl_sm[x_ind_forw, y_coords_forw, z_coords_forw] = 1
+
+    if x_ind_back.size > 0:  # Check if any points were found
+        bowl_sm[x_ind_back, y_coords_back, z_coords_back] = 1
 
     # set existing bowl values to a distance of zero in the pixel map (this
     # avoids problems with overlapping pixels)
@@ -2008,15 +2026,15 @@ def make_bowl(
     if z1 < 0:
         bowl_sm = bowl_sm[:, :, abs(z1) :]
         z1 = 0
-    if x2 >= grid_size[0]:
+    if x2 > grid_size[0]:
         to_delete = x2 - grid_size[0]
         bowl_sm = bowl_sm[:-to_delete, :, :]
         x2 = grid_size[0]
-    if y2 >= grid_size[1]:
+    if y2 > grid_size[1]:
         to_delete = y2 - grid_size[1]
         bowl_sm = bowl_sm[:, :-to_delete, :]
         y2 = grid_size[1]
-    if z2 >= grid_size[2]:
+    if z2 > grid_size[2]:
         to_delete = z2 - grid_size[2]
         bowl_sm = bowl_sm[:, :, :-to_delete]
         z2 = grid_size[2]
@@ -2029,30 +2047,44 @@ def make_bowl(
 
 def make_multi_bowl(
     grid_size: Vector,
-    bowl_pos: List[Tuple[int, int]],
-    radius: int,
-    diameter: int,
-    focus_pos: Tuple[int, int],
+    bowl_pos: Union[np.ndarray, List[Tuple[int, int, int]]],
+    radius: Union[int, float, List[Union[int, float]], np.ndarray],
+    diameter: Union[int, List[int], np.ndarray],
+    focus_pos: Union[np.ndarray, Tuple[int, int, int], List[Tuple[int, int, int]]],
     binary: bool = False,
     remove_overlap: bool = False,
-) -> Tuple[np.ndarray, List[np.ndarray]]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """
-    Generates a multi-bowl mask for an image given the size of the grid, the positions of the bowls,
-    the radius of each bowl, the diameter of the bowls, and the position of the focus.
+    Generates a multi-bowl mask for a 3D grid given the size of the grid, the positions of the bowls,
+    the radius of curvature of each bowl, the diameter of the bowls, and the position of the focus.
 
     Args:
-        grid_size: The size of the grid (assumed to be square).
-        bowl_pos: A list of tuples containing the (x, y) coordinates of the center of each bowl.
-        radius: The radius of each bowl.
-        diameter: The diameter of the bowls.
-        focus_pos: The (x, y) coordinates of the focus.
+        grid_size: The size of the grid, [Nx, Ny, Nz], in grid points.
+        bowl_pos: The (x, y, z) grid coordinates of the centre of the rear surface of each bowl,
+            given as an array (or list of tuples) with one row per bowl, i.e. of shape (N, 3).
+        radius: The radius of curvature of each bowl in grid points. Either a single value used for
+            all bowls, or one value per bowl.
+        diameter: The aperture diameter of each bowl in grid points (must be odd). Either a single
+            value used for all bowls, or one value per bowl.
+        focus_pos: The (x, y, z) grid coordinates of any point on the beam axis of each bowl. Either
+            a single position used for all bowls, or an array of shape (N, 3) with one row per bowl.
         binary: Whether to return a binary mask (default: False).
         remove_overlap: Whether to remove overlap between the bowls (default: False).
 
     Returns:
-        bowls:
-        bowls_labeled:
+        bowls: A mask of the bowls, with the same shape as the grid.
+        bowls_labelled: A mask of the bowls where the grid points of each bowl are set to the index of the bowl.
+
+    Raises:
+        ValueError: If bowl_pos does not have 3 columns, or if the number of entries in radius or
+            diameter is neither one nor the number of bowls.
     """
+
+    # accept lists / tuples / scalars as well as numpy arrays
+    bowl_pos = np.atleast_2d(np.asarray(bowl_pos))
+    focus_pos = np.atleast_2d(np.asarray(focus_pos))
+    radius = np.atleast_1d(np.asarray(radius))
+    diameter = np.atleast_1d(np.asarray(diameter))
 
     # check inputs
     if bowl_pos.shape[-1] != 3:
@@ -2093,26 +2125,23 @@ def make_multi_bowl(
         logging.log(logging.INFO, f"Creating bowl {bowl_index} of {bowl_pos.shape[0]} ... ")
 
         # get parameters for current bowl
-        if bowl_pos.shape[0] > 1:
-            bowl_pos_k = bowl_pos[bowl_index]
-        else:
-            bowl_pos_k = bowl_pos
-        bowl_pos_k = Vector(bowl_pos_k)
+        bowl_pos_k = Vector(bowl_pos[bowl_index])
 
+        # make_bowl expects a python scalar for the radius
         if len(radius) > 1:
-            radius_k = radius[bowl_index]
+            radius_k = float(radius[bowl_index])
         else:
-            radius_k = radius
+            radius_k = float(radius[0])
 
         if len(diameter) > 1:
             diameter_k = diameter[bowl_index]
         else:
-            diameter_k = diameter
+            diameter_k = diameter[0]
 
         if focus_pos.shape[0] > 1:
             focus_pos_k = focus_pos[bowl_index]
         else:
-            focus_pos_k = focus_pos
+            focus_pos_k = focus_pos[0]
         focus_pos_k = Vector(focus_pos_k)
 
         # create new bowl
@@ -2258,7 +2287,7 @@ def make_sphere(
     else:
         sphere = np.zeros(grid_size, dtype=int)
 
-    # create a guide circle from which the individal radii can be extracted
+    # create a guide circle from which the individual radii can be extracted
     guide_circle = make_circle(np.flip(grid_size[:2]), np.flip(center[:2]), radius)
 
     # step through the guide circle points and create partially filled discs
@@ -2533,8 +2562,8 @@ def make_cart_rect(
             # No rotation
             R = np.eye(3)
         else:
-            # Using intrinsic rotations chain from right to left (z-y'-z'' rotations)
-            R = np.dot(Rz(theta[2]), np.dot(Ry(theta[1]), Rx(theta[0])))
+            # Using intrinsic rotations chain from right to left (xyz rotations)
+            R = Rotation.from_euler("xyz", theta, degrees=True).as_matrix()
 
     # Combine scaling and rotation matrices
     A = np.dot(R, S)
@@ -2739,7 +2768,7 @@ def focused_annulus_oneil(
 
     # loop over elements and sum fields
     for ind in range(num_elements):
-        # get complex pressure for bowls with inner and outer aperature diameter
+        # get complex pressure for bowls with inner and outer aperture diameter
         if diameter[0, ind] == 0:
             p_el_inner = 0.0 + 0.0j
         else:

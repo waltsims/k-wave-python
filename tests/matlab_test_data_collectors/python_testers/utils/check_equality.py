@@ -1,9 +1,10 @@
+import dataclasses
 import functools
 import logging
 
 import numpy as np
 
-from kwave.utils.kwave_array import kWaveArray, Element
+from kwave.utils.kwave_array import Element, kWaveArray
 
 
 def recursive_getattr(obj, attr, *args):
@@ -107,14 +108,15 @@ def check_kwave_array_equality(kwave_array_object: kWaveArray, expected_kwave_ar
         actual_value = recursive_getattr(kwave_array_object, mapped_key, None)
 
         if key == "elements":
+            are_equal = True
             if isinstance(expected_value, dict):
                 expected_value = [Element(**expected_value)]
-            elif isinstance(expected_value, np.ndarray):
-                expected_value = expected_value.tolist()
+                for actual, expected in zip(actual_value, expected_value):
+                    are_equal &= actual.is_approximately_equal(expected)
             elif isinstance(expected_value, list):
                 expected_value = [Element(**val) for val in expected_value]
-            # Hacky way to compare but works the best for now
-            are_equal = str(actual_value) == str(expected_value)
+                for actual, expected in zip(actual_value, expected_value):
+                    are_equal &= actual.is_approximately_equal(expected)
         else:
             actual_value = np.squeeze(actual_value)
             expected_value = np.array(expected_value)
