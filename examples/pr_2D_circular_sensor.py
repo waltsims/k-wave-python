@@ -16,6 +16,7 @@ from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.kspaceFirstOrder import kspaceFirstOrder
+from kwave.reconstruction import time_reversal
 from kwave.utils.conversion import cart2grid
 from kwave.utils.filters import smooth
 from kwave.utils.interp import interp_cart_data
@@ -34,19 +35,6 @@ def setup():
         restore_max=True,
     )
     return kgrid, medium, source
-
-
-def time_reversal(kgrid, medium, mask, traces, backend, device, quiet):
-    source = kSource()
-    source.p_mask = mask
-    source.p = np.flip(traces, axis=1)
-    source.p_mode = "dirichlet"
-    sensor = kSensor(mask=mask, record=["p_final"])
-    return np.asarray(
-        kspaceFirstOrder(
-            kgrid, medium, source, sensor, backend=backend, device=device, pml_inside=False, pml_size=20, smooth_p0=False, quiet=quiet
-        )["p_final"]
-    )
 
 
 def run(backend="python", device="cpu", quiet=True):
@@ -70,11 +58,33 @@ def run(backend="python", device="cpu", quiet=True):
     kgrid_recon.setTime(kgrid.Nt, kgrid.dt)
     binary_mask, _, reorder_index = cart2grid(kgrid_recon, cart_mask, order="C")
     point_data = sensor_data[np.squeeze(reorder_index).astype(int) - 1]
-    p0_recon = time_reversal(kgrid_recon, medium, binary_mask, point_data, backend, device, quiet)
+    p0_recon = time_reversal(
+        kgrid_recon,
+        medium,
+        binary_mask,
+        point_data,
+        backend=backend,
+        device=device,
+        pml_inside=False,
+        pml_size=20,
+        smooth_p0=False,
+        quiet=quiet,
+    )
 
     circle = make_circle(Vector([nx, ny]), Vector([0, 0]), round(radius / kgrid_recon.dx), angle).astype(bool)
     interp_data = interp_cart_data(kgrid_recon, sensor_data, cart_mask, circle)
-    p0_recon_interp = time_reversal(kgrid_recon, medium, circle, interp_data, backend, device, quiet)
+    p0_recon_interp = time_reversal(
+        kgrid_recon,
+        medium,
+        circle,
+        interp_data,
+        backend=backend,
+        device=device,
+        pml_inside=False,
+        pml_size=20,
+        smooth_p0=False,
+        quiet=quiet,
+    )
     return source.p0, sensor_data, p0_recon, p0_recon_interp
 
 

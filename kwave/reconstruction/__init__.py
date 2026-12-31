@@ -6,6 +6,6 @@ The main class is TimeReversal which handles the reconstruction process using ti
 of the acoustic wave equation.
 """
 
-from kwave.reconstruction.time_reversal import TimeReversal
+from kwave.reconstruction.time_reversal import TimeReversal, time_reversal
 
-__all__ = ["TimeReversal"]
+__all__ = ["TimeReversal", "time_reversal"]

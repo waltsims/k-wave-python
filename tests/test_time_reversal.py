@@ -7,13 +7,58 @@ import time
 import numpy as np
 import pytest
 
+from kwave.data import Vector
 from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
+from kwave.ksource import kSource
+from kwave.kspaceFirstOrder import kspaceFirstOrder
 from kwave.kspaceFirstOrder2D import kspaceFirstOrder2D
 from kwave.kWaveSimulation import kWaveSimulation
 from kwave.options import SimulationExecutionOptions, SimulationOptions
-from kwave.reconstruction import TimeReversal
+from kwave.reconstruction import TimeReversal, time_reversal
+from kwave.utils.mapgen import make_circle, make_disc
+
+
+@pytest.fixture(scope="module")
+def circle_disc_recording():
+    n = 32
+    kgrid = kWaveGrid(Vector([n, n]), Vector([1e-4, 1e-4]))
+    medium = kWaveMedium(sound_speed=1500)
+    kgrid.makeTime(medium.sound_speed)
+    p0 = make_disc(Vector([n, n]), Vector([n // 2, n // 2]), 3).astype(float)
+    mask = make_circle(Vector([n, n]), Vector([n // 2, n // 2]), 12).astype(bool)
+    source = kSource()
+    source.p0 = p0
+    traces = np.asarray(
+        kspaceFirstOrder(
+            kgrid, medium, source, kSensor(mask=mask, record=["p"]), backend="python", quiet=True, pml_size=6, smooth_p0=False
+        )["p"]
+    )
+    return kgrid, medium, mask, traces, p0
+
+
+def test_time_reversal_recovers_disc(circle_disc_recording):
+    kgrid, medium, mask, traces, p0 = circle_disc_recording
+    recon = time_reversal(kgrid, medium, mask, traces, backend="python", quiet=True, pml_size=6, smooth_p0=False)
+    assert recon.shape == p0.shape
+    assert np.corrcoef(p0.ravel(), recon.ravel())[0, 1] > 0.8
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_time_reversal_compensation_scales_linearly(circle_disc_recording, factor):
+    kgrid, medium, mask, traces, _ = circle_disc_recording
+    kwargs = dict(backend="python", quiet=True, pml_size=6, smooth_p0=False)
+    base = time_reversal(kgrid, medium, mask, traces, **kwargs)
+    scaled = time_reversal(kgrid, medium, mask, traces, compensation_factor=factor, **kwargs)
+    np.testing.assert_allclose(scaled, factor * base)
+
+
+def test_timereversal_class_is_deprecated():
+    kgrid = kWaveGrid([10, 10], [0.1, 0.1])
+    kgrid.setTime(10, 1e-6)
+    with pytest.warns(DeprecationWarning, match="time_reversal"):
+        TimeReversal(kgrid, kWaveMedium(sound_speed=1500), kSensor(mask=np.ones((10, 10), dtype=bool)))
 
 
 def test_valid_initialization():
