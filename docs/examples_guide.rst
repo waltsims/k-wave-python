@@ -55,6 +55,7 @@ Image reconstruction from sensor data.
 
 - :ghfile:`2D FFT line sensor <examples/pr_2D_FFT_line_sensor.py>` — FFT-based reconstruction
 - :ghfile:`3D FFT planar sensor <examples/pr_3D_FFT_planar_sensor.py>` — 3D FFT reconstruction
+- :ghfile:`2D circular sensor <examples/pr_2D_circular_sensor.py>` — time-reversal reconstruction from a circular sensor
 
 Numerical Analysis (NA)
 ------------------------
