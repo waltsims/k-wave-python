@@ -9,6 +9,10 @@ on:
       - 'examples/*.py'
       - '.github/workflows/run-examples.yml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   discover-examples:
     runs-on: ubuntu-latest

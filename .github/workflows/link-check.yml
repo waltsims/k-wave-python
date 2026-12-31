@@ -3,7 +3,11 @@ name: Markdown Link Validator
 on:
   pull_request:
   push:
-    branches: [ main, master ]
+    branches: [master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linkChecker:

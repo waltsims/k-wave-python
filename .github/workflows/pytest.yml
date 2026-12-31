@@ -1,6 +1,13 @@
 name: pytest
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   collect_references:
@@ -75,9 +82,11 @@ jobs:
   test:
     needs: collect_references
     strategy:
-      matrix:
-        os: [ "windows-latest", "ubuntu-latest" , "macos-latest"]
-        python-version: [ "3.10", "3.11", "3.12", "3.13" ]
+      matrix: ${{
+          fromJSON(github.event_name == 'pull_request'
+            && '{"include":[{"os":"ubuntu-latest","python-version":"3.10"},{"os":"ubuntu-latest","python-version":"3.13"},{"os":"macos-latest","python-version":"3.12"},{"os":"windows-latest","python-version":"3.12"}]}'
+            || '{"os":["windows-latest","ubuntu-latest","macos-latest"],"python-version":["3.10","3.11","3.12","3.13"]}')
+        }}
     runs-on: ${{matrix.os}}
     steps:
       - uses: actions/checkout@v7
