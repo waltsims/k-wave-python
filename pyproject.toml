@@ -80,6 +80,7 @@ exclude = [
     "/examples",
     "/tests",
     "/kwave/bin/*",
+    "/cpp",
     "*.mat",
 ]
 

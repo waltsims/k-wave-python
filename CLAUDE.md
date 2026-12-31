@@ -53,7 +53,7 @@ kspaceFirstOrder(kgrid, medium, source, sensor, backend="python"|"cpp", device="
 ### Two backends
 
 - **Python backend** (`kwave/solvers/kspace_solver.py`): `Simulation` class implementing k-space pseudospectral method in NumPy/CuPy. Supports 1D/2D/3D. Uses CuPy for GPU when `device="gpu"`.
-- **C++ backend** (`kwave/solvers/cpp_simulation.py` + `kwave/executor.py`): Serializes to HDF5, invokes compiled C++ binary, reads results back. `save_only=True` writes HDF5 without running (for cluster jobs).
+- **C++ backend** (`kwave/solvers/cpp_simulation.py` + `kwave/executor.py`): Serializes to HDF5, invokes compiled C++ binary, reads results back. `save_only=True` writes HDF5 without running (for cluster jobs). Solver source and native build files live in top-level `cpp/`; `kwave/` only downloads or locates the binaries.
 
 ### Core data classes
 

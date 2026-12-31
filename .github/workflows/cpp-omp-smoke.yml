@@ -67,8 +67,8 @@ jobs:
           from pathlib import Path
           path = Path("kwave/__init__.py")
           text = path.read_text()
-          old = 'BINARY_VERSION = "v1.4.3"'
-          new = 'BINARY_VERSION = "${{ matrix.binary_version }}"'
+          old = '_FALLBACK_BINARY_VERSION = "v1.4.3"'
+          new = '_FALLBACK_BINARY_VERSION = "${{ matrix.binary_version }}"'
           if old not in text:
               raise SystemExit(f"could not find {old}")
           path.write_text(text.replace(old, new, 1))
