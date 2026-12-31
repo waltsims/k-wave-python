@@ -30,6 +30,8 @@ def time_reversal(kgrid, medium, mask, sensor_data, compensation_factor=1.0, **r
     Dirichlet pressure source with the traces flipped in time re-creates p0. Use
     compensation_factor=2 when the sensors cover only a half-plane or one side of the source.
     """
+    if np.asarray(sensor_data).shape[-1] != kgrid.Nt:
+        raise ValueError(f"sensor_data has {np.asarray(sensor_data).shape[-1]} time samples but kgrid.Nt is {kgrid.Nt}")
     source = kSource()
     source.p_mask = mask
     source.p = np.flip(np.asarray(sensor_data), axis=-1)

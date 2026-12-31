@@ -54,6 +54,14 @@ def test_time_reversal_compensation_scales_linearly(circle_disc_recording, facto
     np.testing.assert_allclose(scaled, factor * base)
 
 
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_time_reversal_rejects_mismatched_length(circle_disc_recording, delta):
+    kgrid, medium, mask, traces, _ = circle_disc_recording
+    bad = traces[:, :delta] if delta < 0 else np.concatenate([traces, traces[:, :delta]], axis=1)
+    with pytest.raises(ValueError, match="kgrid.Nt"):
+        time_reversal(kgrid, medium, mask, bad, backend="python", quiet=True, pml_size=6)
+
+
 def test_timereversal_class_is_deprecated():
     kgrid = kWaveGrid([10, 10], [0.1, 0.1])
     kgrid.setTime(10, 1e-6)
