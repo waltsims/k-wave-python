@@ -93,6 +93,16 @@ def test_get_optimal_pml_size_axisymmetric_does_not_change_regular_mode():
     assert get_optimal_pml_size([96, 112], [6, 20]).tolist() == [16, 8]
 
 
+def test_get_optimal_pml_size_invalid_axisymmetric_string():
+    with pytest.raises(AssertionError):
+        get_optimal_pml_size([96, 112], axisymmetric="ABCD")
+
+
+def test_get_optimal_pml_size_axisymmetric_requires_2d():
+    with pytest.raises(ValueError):
+        get_optimal_pml_size([96, 112, 64], axisymmetric="WSWA")
+
+
 def test_pml_sizes_2d():
     nx = 128  # number of grid points in the x (row) direction
     x = 128e-3  # size of the domain in the x direction [m]
