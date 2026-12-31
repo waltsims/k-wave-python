@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from kwave.kgrid import kWaveGrid
+from kwave.kmedium import kWaveMedium
 from kwave.ksource import kSource
 
 
@@ -77,3 +78,32 @@ class TestKSource(unittest.TestCase):
         self.source.sxx = np.ones((1, 4))
         with self.assertRaises(NotImplementedError):
             self.source.validate(kgrid)
+
+    def test_validate_frequency_ref_uses_medium_nyquist(self):
+        kgrid = self._grid()
+        medium = kWaveMedium(sound_speed=1500)
+        f_max = float(kgrid.k_max_all * 1500 / (2 * np.pi))
+
+        self.source.p_mask = np.zeros((8, 8))
+        self.source.p_mask[1, 1] = 1
+        self.source.p = np.ones((1, int(kgrid.Nt)))
+        self.source.p_frequency_ref = f_max
+        self.source.validate(kgrid)
+        self.source.validate(kgrid, medium)
+        self.assertEqual(self.source.p_mode, "additive-no-correction")
+
+        self.source.p_frequency_ref = f_max * 1.01
+        with self.assertRaises(AssertionError):
+            self.source.validate(kgrid, medium)
+
+        source_u = kSource()
+        source_u.u_mask = np.zeros((8, 8))
+        source_u.u_mask[1, 1] = 1
+        source_u.ux = np.ones((1, int(kgrid.Nt)))
+        source_u.u_frequency_ref = f_max
+        source_u.validate(kgrid, medium)
+        self.assertEqual(source_u.u_mode, "additive-no-correction")
+
+        source_u.u_frequency_ref = f_max * 1.01
+        with self.assertRaises(AssertionError):
+            source_u.validate(kgrid, medium)

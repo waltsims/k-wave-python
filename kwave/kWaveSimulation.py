@@ -872,7 +872,7 @@ class kWaveSimulation(object):
                         ['p0', 'sxx', 'syy', 'szz', 'sxy', 'sxz', 'syz', 's_mask', 's_mode', 'ux', 'uy', 'uz', 'u_mask', 'u_mode']
             """
 
-            self.source.validate(self.kgrid)
+            self.source.validate(self.kgrid, self.medium)
 
             # check for a time varying pressure source input
             if self.source.p is not None:

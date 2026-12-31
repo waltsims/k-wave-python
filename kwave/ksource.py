@@ -65,12 +65,13 @@ class kSource(object):
         else:
             self._p0 = val
 
-    def validate(self, kgrid: kWaveGrid) -> None:
+    def validate(self, kgrid: kWaveGrid, medium=None) -> None:
         """
         Validate the object fields for correctness
 
         Args:
             kgrid: Instance of `~kwave.kgrid.kWaveGrid` class
+            medium: medium used for the frequency-ref Nyquist check
 
         Returns:
             None
@@ -117,10 +118,11 @@ class kSource(object):
                 # check frequency is a scalar, positive number
                 assert np.isscalar(self.p_frequency_ref) and self.p_frequency_ref > 0
 
-                # check frequency is within range
-                assert self.p_frequency_ref <= kgrid.k_max_all * np.min(
-                    self.medium.sound_speed / 2 * np.pi
-                ), "source.p_frequency_ref is higher than the maximum frequency supported by the spatial grid."
+                if medium is not None:
+                    f_max = float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
+                    assert (
+                        self.p_frequency_ref <= f_max
+                    ), "source.p_frequency_ref is higher than the maximum frequency supported by the spatial grid."
 
                 # change source mode to no include k-space correction
                 self.p_mode = "additive-no-correction"
@@ -177,10 +179,11 @@ class kSource(object):
                 u_frequency_ref = self.u_frequency_ref
                 assert np.isscalar(u_frequency_ref) and u_frequency_ref > 0
 
-                # check frequency is within range
-                assert self.u_frequency_ref <= (
-                    kgrid.k_max_all * np.min(self.medium.sound_speed) / 2 * np.pi
-                ), "source.u_frequency_ref is higher than the maximum frequency supported by the spatial grid."
+                if medium is not None:
+                    f_max = float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
+                    assert (
+                        self.u_frequency_ref <= f_max
+                    ), "source.u_frequency_ref is higher than the maximum frequency supported by the spatial grid."
 
                 # change source mode to no include k-space correction
                 self.u_mode = "additive-no-correction"
