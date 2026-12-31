@@ -31,6 +31,7 @@ from kwave.utils.matrix import num_dim2
 
 
 def cuboid_slices(corners, dim):
+    """MATLAB 1-based inclusive corners -> Python slices."""
     c = np.asarray(corners, dtype=int)
     if dim == 1:
         return (slice(c[0] - 1, c[1]),)
