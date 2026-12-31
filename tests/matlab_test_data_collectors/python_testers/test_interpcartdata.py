@@ -32,8 +32,14 @@ def _matlab_to_c(mask):
     return rank[np.ravel_multi_index(np.argwhere(mask).T, mask.shape)]
 
 
-@pytest.mark.parametrize("record", _records())
-def test_interpcartdata(record):
+@pytest.fixture(scope="module")
+def records():
+    return _records()
+
+
+@pytest.mark.parametrize("step", range(4))
+def test_interpcartdata(step, records):
+    record = records[step]
     sensor_data = record["sensor_data"]
     binary_mask = np.asarray(record["binary_sensor_mask"]).astype(bool)
     trbd_py = interp_cart_data(_kgrid(record["kgrid"]), sensor_data, record["sensor_mask"], binary_mask, record["interp_method"])
@@ -41,8 +47,8 @@ def test_interpcartdata(record):
     assert np.allclose(np.atleast_2d(record["trbd"])[_matlab_to_c(binary_mask)], trbd_py)
 
 
-def test_unknown_interp_method():
-    record = _records()[0]
+def test_unknown_interp_method(records):
+    record = records[0]
     with pytest.raises(ValueError):
         interp_cart_data(
             _kgrid(record["kgrid"]),

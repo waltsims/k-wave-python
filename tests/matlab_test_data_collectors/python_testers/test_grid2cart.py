@@ -32,8 +32,14 @@ def _matlab_to_c(mask):
     return rank[np.ravel_multi_index(c_coords.T, mask.shape)]
 
 
-@pytest.mark.parametrize("record", _records())
-def test_grid2cart(record):
+@pytest.fixture(scope="module")
+def records():
+    return _records()
+
+
+@pytest.mark.parametrize("step", range(4))
+def test_grid2cart(step, records):
+    record = records[step]
     grid_data = np.asarray(record["grid_data"]).astype(bool)
     cart_data, order_index = grid2cart(_kgrid(record["kgrid"]), grid_data)
     perm = _matlab_to_c(grid_data)
