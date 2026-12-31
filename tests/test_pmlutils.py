@@ -68,6 +68,31 @@ def test_get_optimal_pml_size_3D():
     assert (32 == get_optimal_pml_size(kgrid)).all()
 
 
+@pytest.mark.parametrize(
+    "grid_size, pml_range, expected_wswa, expected_wsws",
+    [
+        ([96, 112], [6, 20], [16, 16], [16, 17]),
+        ([64, 72], [2, 10], [4, 9], [4, 10]),
+        ([65, 70], [1, 8], [8, 2], [8, 3]),
+    ],
+)
+def test_get_optimal_pml_size_axisymmetric_modes(grid_size, pml_range, expected_wswa, expected_wsws):
+    assert get_optimal_pml_size(grid_size, pml_range, axisymmetric="WSWA").tolist() == expected_wswa
+    assert get_optimal_pml_size(grid_size, pml_range, axisymmetric="WSWS").tolist() == expected_wsws
+
+
+@pytest.mark.parametrize(
+    "mode, expected",
+    [("WSWA-FFT", [16, 16]), ("WSWS-FFT", [16, 17])],
+)
+def test_get_optimal_pml_size_axisymmetric_fft_suffix_modes(mode, expected):
+    assert get_optimal_pml_size([96, 112], [6, 20], axisymmetric=mode).tolist() == expected
+
+
+def test_get_optimal_pml_size_axisymmetric_does_not_change_regular_mode():
+    assert get_optimal_pml_size([96, 112], [6, 20]).tolist() == [16, 8]
+
+
 def test_pml_sizes_2d():
     nx = 128  # number of grid points in the x (row) direction
     x = 128e-3  # size of the domain in the x direction [m]

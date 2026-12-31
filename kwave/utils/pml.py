@@ -126,14 +126,12 @@ def get_optimal_pml_size(grid_size, pml_range=None, axisymmetric=None):
     if axisymmetric is None:
         axisymmetric = False
 
-    # check for correct string
-    assert not isinstance(axisymmetric, str) or axisymmetric.startswith(
-        ("WSWA", "WSWS")
-    ), "Optional input axisymmetric must be set to ''WSWA'' or ''WSWS''."
-
-    # check for correct dimensions
-    if isinstance(axisymmetric, str) and grid_dim != 2:
-        raise ValueError("Optional input axisymmetric is only valid for 2D grid sizes.")
+    if isinstance(axisymmetric, str):
+        # Use the same radial symmetry for the direct and -FFT variants.
+        axisymmetric = axisymmetric[:4]
+        assert axisymmetric in ("WSWA", "WSWS"), "Optional input axisymmetric must be set to ''WSWA'' or ''WSWS''."
+        if grid_dim != 2:
+            raise ValueError("Optional input axisymmetric is only valid for 2D grid sizes.")
 
     # create array of PML values to search
     pml_size = np.arange(pml_range[0], pml_range[1] + 1)
@@ -142,7 +140,7 @@ def get_optimal_pml_size(grid_size, pml_range=None, axisymmetric=None):
     facs = np.zeros((grid_dim, len(pml_size)))
     for dim in range(0, grid_dim):
         for index in range(0, len(pml_size)):
-            if isinstance(axisymmetric, str) and dim == 2:
+            if isinstance(axisymmetric, str) and dim == 1:
                 if axisymmetric == "WSWA":
                     facs[dim, index] = largest_prime_factor((grid_size[dim] + pml_size[index]) * 4)
                 if axisymmetric == "WSWS":
