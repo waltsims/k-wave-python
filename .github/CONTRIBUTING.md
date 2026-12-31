@@ -26,4 +26,12 @@ Fork k-wave-python and make changes you would like to contribute to your fork.
 
 * Don't forget to click the checkbox to [allow maintainer edits](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/allowing-changes-to-a-pull-request-branch-created-from-a-fork) so you PR can be updated before a merge.
 
+## AI-assisted contributions
+
+AI-assisted PRs and AI agents are welcome. Please:
+- Say so in the PR description (tool or agent used).
+- Run the test suite locally (`uv run pytest`) and `ruff` before opening.
+- For numerical changes, show MATLAB k-Wave parity or add a physics test. If MATLAB has a bug, fix it and note the deviation.
+- Keep PRs small and focused.
+
 
