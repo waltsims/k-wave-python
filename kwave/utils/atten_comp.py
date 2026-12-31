@@ -158,10 +158,6 @@ def atten_comp(
     # FIND CUTOFF FREQUENCIES
     # =========================================================================
 
-    @typechecker
-    def findClosest(arr: Float[np.ndarray, "Dim1"], value: float):
-        return (np.abs(arr - value)).argmin()
-
     if filter_cutoff == "auto":  # noqa: F821
         # update display
         if display_updates:
