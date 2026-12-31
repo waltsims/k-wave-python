@@ -1057,7 +1057,7 @@ def make_line_angled(
             y = poss_y[index]
 
             # stop the points incrementing at the edges
-            if (x < 0) or (y > grid_size.y - 1):
+            if (x < 1) or (y > grid_size.y):
                 break
 
             # add the point to the line

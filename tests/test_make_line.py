@@ -103,7 +103,7 @@ def test_angled_clips_at_grid_edge():
     line = make_line(GRID, (9, 3), angle=-np.pi / 4, length=20)
     assert (10, 0) in _points(line)
     line = make_line(GRID, (3, 9), angle=3 * np.pi / 4, length=20)
-    assert _points(line) == {(1, 9), (2, 8)}
+    assert _points(line) == {(2, 8), (1, 9), (0, 10)}
     line = make_line(GRID, (9, 9), angle=-3 * np.pi / 4, length=20)
     assert (10, 10) in _points(line)
     line = make_line(GRID, (11, 11), angle=-3 * np.pi / 4, length=20)
