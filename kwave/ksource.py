@@ -7,6 +7,11 @@ from kwave.kgrid import kWaveGrid
 from kwave.utils.matrix import num_dim2
 
 
+def max_supported_frequency(kgrid, medium) -> float:
+    """Highest frequency the grid supports, set by the slowest sound speed in the medium (spatial Nyquist limit)."""
+    return float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
+
+
 @dataclass
 class kSource(object):
     _p0 = None
@@ -71,7 +76,7 @@ class kSource(object):
 
         Args:
             kgrid: Instance of `~kwave.kgrid.kWaveGrid` class
-            medium: medium used for the frequency-ref Nyquist check
+            medium: required when p_frequency_ref or u_frequency_ref is set; its minimum sound speed sets the maximum supported frequency
 
         Returns:
             None
@@ -118,11 +123,15 @@ class kSource(object):
                 # check frequency is a scalar, positive number
                 assert np.isscalar(self.p_frequency_ref) and self.p_frequency_ref > 0
 
-                if medium is not None:
-                    f_max = float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
-                    assert (
-                        self.p_frequency_ref <= f_max
-                    ), "source.p_frequency_ref is higher than the maximum frequency supported by the spatial grid."
+                if medium is None:
+                    raise ValueError("source.p_frequency_ref requires medium to check it against the grid's maximum supported frequency")
+                c_min = float(np.min(medium.sound_speed))
+                f_max = max_supported_frequency(kgrid, medium)
+                if self.p_frequency_ref > f_max:
+                    raise ValueError(
+                        f"source.p_frequency_ref ({self.p_frequency_ref} Hz) exceeds the maximum frequency supported by the grid "
+                        f"({f_max:.4g} Hz, from min sound speed {c_min} m/s)"
+                    )
 
                 # change source mode to no include k-space correction
                 self.p_mode = "additive-no-correction"
@@ -179,11 +188,15 @@ class kSource(object):
                 u_frequency_ref = self.u_frequency_ref
                 assert np.isscalar(u_frequency_ref) and u_frequency_ref > 0
 
-                if medium is not None:
-                    f_max = float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
-                    assert (
-                        self.u_frequency_ref <= f_max
-                    ), "source.u_frequency_ref is higher than the maximum frequency supported by the spatial grid."
+                if medium is None:
+                    raise ValueError("source.u_frequency_ref requires medium to check it against the grid's maximum supported frequency")
+                c_min = float(np.min(medium.sound_speed))
+                f_max = max_supported_frequency(kgrid, medium)
+                if self.u_frequency_ref > f_max:
+                    raise ValueError(
+                        f"source.u_frequency_ref ({self.u_frequency_ref} Hz) exceeds the maximum frequency supported by the grid "
+                        f"({f_max:.4g} Hz, from min sound speed {c_min} m/s)"
+                    )
 
                 # change source mode to no include k-space correction
                 self.u_mode = "additive-no-correction"

@@ -4,7 +4,7 @@ import numpy as np
 
 from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
-from kwave.ksource import kSource
+from kwave.ksource import kSource, max_supported_frequency
 
 
 class TestKSource(unittest.TestCase):
@@ -82,18 +82,19 @@ class TestKSource(unittest.TestCase):
     def test_validate_frequency_ref_uses_medium_nyquist(self):
         kgrid = self._grid()
         medium = kWaveMedium(sound_speed=1500)
-        f_max = float(kgrid.k_max_all * 1500 / (2 * np.pi))
+        f_max = max_supported_frequency(kgrid, medium)
 
         self.source.p_mask = np.zeros((8, 8))
         self.source.p_mask[1, 1] = 1
         self.source.p = np.ones((1, int(kgrid.Nt)))
         self.source.p_frequency_ref = f_max
-        self.source.validate(kgrid)
+        with self.assertRaises(ValueError):
+            self.source.validate(kgrid)
         self.source.validate(kgrid, medium)
         self.assertEqual(self.source.p_mode, "additive-no-correction")
 
         self.source.p_frequency_ref = f_max * 1.01
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(ValueError):
             self.source.validate(kgrid, medium)
 
         source_u = kSource()
@@ -101,9 +102,20 @@ class TestKSource(unittest.TestCase):
         source_u.u_mask[1, 1] = 1
         source_u.ux = np.ones((1, int(kgrid.Nt)))
         source_u.u_frequency_ref = f_max
+        with self.assertRaises(ValueError):
+            source_u.validate(kgrid)
         source_u.validate(kgrid, medium)
         self.assertEqual(source_u.u_mode, "additive-no-correction")
 
         source_u.u_frequency_ref = f_max * 1.01
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(ValueError):
             source_u.validate(kgrid, medium)
+
+        hetero = kWaveMedium(sound_speed=np.array([1400.0, 1600.0]))
+        f_max_min = max_supported_frequency(kgrid, hetero)
+        self.assertLess(f_max_min, f_max)
+        self.source.p_frequency_ref = f_max_min
+        self.source.validate(kgrid, hetero)
+        self.source.p_frequency_ref = f_max
+        with self.assertRaises(ValueError):
+            self.source.validate(kgrid, hetero)
