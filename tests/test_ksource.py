@@ -79,43 +79,52 @@ class TestKSource(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             self.source.validate(kgrid)
 
-    def test_validate_frequency_ref_uses_medium_nyquist(self):
+    def _frequency_ref_source(self, kgrid, kind, frequency_ref):
+        source = kSource()
+        if kind == "p":
+            source.p_mask = np.zeros((8, 8))
+            source.p_mask[1, 1] = 1
+            source.p = np.ones((1, int(kgrid.Nt)))
+            source.p_frequency_ref = frequency_ref
+        else:
+            source.u_mask = np.zeros((8, 8))
+            source.u_mask[1, 1] = 1
+            source.ux = np.ones((1, int(kgrid.Nt)))
+            source.u_frequency_ref = frequency_ref
+        return source
+
+    def test_frequency_ref_requires_medium(self):
+        kgrid = self._grid()
+        f_max = max_supported_frequency(kgrid, kWaveMedium(sound_speed=1500))
+        for kind in ("p", "u"):
+            with self.assertRaises(ValueError):
+                self._frequency_ref_source(kgrid, kind, f_max).validate(kgrid)
+
+    def test_frequency_ref_at_limit_passes(self):
         kgrid = self._grid()
         medium = kWaveMedium(sound_speed=1500)
         f_max = max_supported_frequency(kgrid, medium)
+        for kind in ("p", "u"):
+            source = self._frequency_ref_source(kgrid, kind, f_max)
+            source.validate(kgrid, medium)
+            self.assertEqual(source.p_mode if kind == "p" else source.u_mode, "additive-no-correction")
 
-        self.source.p_mask = np.zeros((8, 8))
-        self.source.p_mask[1, 1] = 1
-        self.source.p = np.ones((1, int(kgrid.Nt)))
-        self.source.p_frequency_ref = f_max
-        with self.assertRaises(ValueError):
-            self.source.validate(kgrid)
-        self.source.validate(kgrid, medium)
-        self.assertEqual(self.source.p_mode, "additive-no-correction")
+    def test_frequency_ref_above_limit_raises(self):
+        kgrid = self._grid()
+        medium = kWaveMedium(sound_speed=1500)
+        f_max = max_supported_frequency(kgrid, medium)
+        for kind in ("p", "u"):
+            with self.assertRaises(ValueError):
+                self._frequency_ref_source(kgrid, kind, f_max * 1.01).validate(kgrid, medium)
 
-        self.source.p_frequency_ref = f_max * 1.01
-        with self.assertRaises(ValueError):
-            self.source.validate(kgrid, medium)
-
-        source_u = kSource()
-        source_u.u_mask = np.zeros((8, 8))
-        source_u.u_mask[1, 1] = 1
-        source_u.ux = np.ones((1, int(kgrid.Nt)))
-        source_u.u_frequency_ref = f_max
-        with self.assertRaises(ValueError):
-            source_u.validate(kgrid)
-        source_u.validate(kgrid, medium)
-        self.assertEqual(source_u.u_mode, "additive-no-correction")
-
-        source_u.u_frequency_ref = f_max * 1.01
-        with self.assertRaises(ValueError):
-            source_u.validate(kgrid, medium)
-
+    def test_frequency_ref_heterogeneous_uses_min_sound_speed(self):
+        kgrid = self._grid()
+        medium = kWaveMedium(sound_speed=1500)
         hetero = kWaveMedium(sound_speed=np.array([1400.0, 1600.0]))
+        f_max = max_supported_frequency(kgrid, medium)
         f_max_min = max_supported_frequency(kgrid, hetero)
         self.assertLess(f_max_min, f_max)
-        self.source.p_frequency_ref = f_max_min
-        self.source.validate(kgrid, hetero)
-        self.source.p_frequency_ref = f_max
-        with self.assertRaises(ValueError):
-            self.source.validate(kgrid, hetero)
+        for kind in ("p", "u"):
+            self._frequency_ref_source(kgrid, kind, f_max_min).validate(kgrid, hetero)
+            with self.assertRaises(ValueError):
+                self._frequency_ref_source(kgrid, kind, f_max).validate(kgrid, hetero)

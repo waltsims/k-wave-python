@@ -12,6 +12,18 @@ def max_supported_frequency(kgrid, medium) -> float:
     return float(kgrid.k_max_all) * float(np.min(medium.sound_speed)) / (2 * np.pi)
 
 
+def check_frequency_ref(name, frequency_ref, kgrid, medium):
+    assert np.isscalar(frequency_ref) and frequency_ref > 0
+    if medium is None:
+        raise ValueError(f"source.{name} requires medium to check it against the grid's maximum supported frequency")
+    f_max = max_supported_frequency(kgrid, medium)
+    if frequency_ref > f_max:
+        raise ValueError(
+            f"source.{name} ({frequency_ref} Hz) exceeds the maximum frequency supported by the grid "
+            f"({f_max:.4g} Hz, from min sound speed {np.min(medium.sound_speed)} m/s)"
+        )
+
+
 @dataclass
 class kSource(object):
     _p0 = None
@@ -120,20 +132,7 @@ class kSource(object):
 
             # check if a reference frequency is defined
             if self.p_frequency_ref is not None:
-                # check frequency is a scalar, positive number
-                assert np.isscalar(self.p_frequency_ref) and self.p_frequency_ref > 0
-
-                if medium is None:
-                    raise ValueError("source.p_frequency_ref requires medium to check it against the grid's maximum supported frequency")
-                c_min = float(np.min(medium.sound_speed))
-                f_max = max_supported_frequency(kgrid, medium)
-                if self.p_frequency_ref > f_max:
-                    raise ValueError(
-                        f"source.p_frequency_ref ({self.p_frequency_ref} Hz) exceeds the maximum frequency supported by the grid "
-                        f"({f_max:.4g} Hz, from min sound speed {c_min} m/s)"
-                    )
-
-                # change source mode to no include k-space correction
+                check_frequency_ref("p_frequency_ref", self.p_frequency_ref, kgrid, medium)
                 self.p_mode = "additive-no-correction"
 
             if len(self.p[0]) > kgrid.Nt:
@@ -184,21 +183,7 @@ class kSource(object):
 
             # check if a reference frequency is defined
             if self.u_frequency_ref is not None:
-                # check frequency is a scalar, positive number
-                u_frequency_ref = self.u_frequency_ref
-                assert np.isscalar(u_frequency_ref) and u_frequency_ref > 0
-
-                if medium is None:
-                    raise ValueError("source.u_frequency_ref requires medium to check it against the grid's maximum supported frequency")
-                c_min = float(np.min(medium.sound_speed))
-                f_max = max_supported_frequency(kgrid, medium)
-                if self.u_frequency_ref > f_max:
-                    raise ValueError(
-                        f"source.u_frequency_ref ({self.u_frequency_ref} Hz) exceeds the maximum frequency supported by the grid "
-                        f"({f_max:.4g} Hz, from min sound speed {c_min} m/s)"
-                    )
-
-                # change source mode to no include k-space correction
+                check_frequency_ref("u_frequency_ref", self.u_frequency_ref, kgrid, medium)
                 self.u_mode = "additive-no-correction"
 
             if self.ux is not None:
