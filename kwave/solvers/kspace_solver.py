@@ -4,10 +4,13 @@ Supports 1D, 2D, and 3D k-space pseudospectral wave propagation.
 
 Design: Simulation class with setup/step separation for debuggability.
 """
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
 from tqdm import tqdm
+
+from kwave.utils.cuda import user_warning_stacklevel
 
 try:
     import cupy as cp
@@ -32,40 +35,68 @@ def _to_cpu(x):
     return x.get() if hasattr(x, "get") else x
 
 
-def _expand_to_grid(val, grid_shape, xp, name="parameter"):
+def _array_sum(arrays):
+    """Sum arrays, preserving dtype.
+
+    ``sum(arrays)`` starts from Python ``int 0``; under numpy < 2 (NEP 50)
+    that promotes float32 inputs to float64.  Starting from ``arrays[0]``
+    keeps the result's dtype equal to the elements'.
+    """
+    out = arrays[0]
+    for a in arrays[1:]:
+        out = out + a
+    return out
+
+
+_U_NON_STAGGERED_ALIASES = frozenset({"u_non_staggered", "ux_non_staggered", "uy_non_staggered", "uz_non_staggered"})
+
+
+def _warn_u_non_staggered_aliases(record):
+    if _U_NON_STAGGERED_ALIASES.intersection(record):
+        warnings.warn(
+            "sensor.record fields u_non_staggered / ux_non_staggered / uy_non_staggered / uz_non_staggered "
+            'are deprecated aliases; use "u" / "ux" / "uy" / "uz" instead (removed in v1.0.0).',
+            DeprecationWarning,
+            stacklevel=user_warning_stacklevel(),
+        )
+
+
+def _expand_to_grid(val, grid_shape, xp, name="parameter", dtype=float):
     if val is None:
         raise ValueError(f"Missing required parameter: {name}")
-    arr = xp.array(val, dtype=float).ravel()
+    arr = xp.array(val, dtype=dtype).ravel()
     grid_size = int(np.prod(grid_shape))
     if arr.size == 1:
-        return xp.full(grid_shape, float(arr[0]), dtype=float)
+        return xp.full(grid_shape, arr[0], dtype=dtype)
     if arr.size == grid_size:
         return arr.reshape(grid_shape)
     raise ValueError(f"{name} size {arr.size} incompatible with grid size {grid_size}")
 
 
-def _build_source_op(mask_raw, signal_raw, mode, scale, *, xp, grid_shape, grid_size, source_kappa, diff_fn):
+def _build_source_op(mask_raw, signal_raw, mode, scale, *, xp, grid_shape, grid_size, source_kappa, diff_fn, dtype=float):
     """Build a source injection operator for one field variable.
 
     Returns a callable (t, field) → field that injects scaled source values.
+    ``dtype`` controls the precision of the source signal buffer (matches the
+    field precision set by ``data_cast``).
     """
     mask = xp.array(mask_raw, dtype=bool).ravel()
     if mask.size == 1:
         mask = xp.full(grid_shape, bool(mask[0]), dtype=bool).ravel()
     n_src = int(xp.sum(mask))
 
-    signal_arr = xp.array(signal_raw, dtype=float)
+    signal_arr = xp.array(signal_raw, dtype=dtype)
     if signal_arr.ndim == 1:
         signal = signal_arr.reshape(1, -1)
     else:
         signal = signal_arr.reshape(-1, signal_arr.shape[-1]) if signal_arr.ndim > 2 else signal_arr
 
-    scaled = signal * xp.atleast_1d(xp.asarray(scale))[:, None]
+    scaled = signal * xp.atleast_1d(xp.asarray(scale, dtype=dtype))[:, None]
     signal_len = scaled.shape[1]
 
     def get_val(t):
         if scaled.shape[0] == 1:
-            return xp.full(n_src, float(scaled[0, t]))
+            return xp.full(n_src, scaled[0, t], dtype=dtype)
         return scaled[:, t]
 
     def dirichlet(t, field):
@@ -76,7 +107,7 @@ def _build_source_op(mask_raw, signal_raw, mode, scale, *, xp, grid_shape, grid_
         return flat.reshape(grid_shape)
 
     # Pre-allocate buffer to avoid per-step allocation
-    _src_buf = xp.zeros(grid_size, dtype=float)
+    _src_buf = xp.zeros(grid_size, dtype=dtype)
 
     def additive_kspace(t, field):
         if t >= signal_len:
@@ -130,7 +161,9 @@ class Simulation:
         smooth_p0=True,
         pml_size=None,
         pml_alpha=None,
+        pml_inside=False,
         quiet=False,
+        dtype=None,
     ):
         self.kgrid = kgrid
         self.medium = medium
@@ -142,6 +175,28 @@ class Simulation:
         self.quiet = quiet
         self._pml_size_override = pml_size
         self._pml_alpha_override = pml_alpha
+        # True: the PML is part of the caller's grid, so ``*_final`` fields are returned over the full grid.
+        # False: the caller padded the grid for the PML, so ``*_final`` fields are cropped to the interior.
+        self.pml_inside = pml_inside
+        # Compute precision for state arrays. ``None`` defaults to float64 (matches
+        # MATLAB k-Wave). Only float32 / float64 are validated by the solver.
+        if dtype is None:
+            self._dtype = np.float64
+        elif dtype in (np.float32, np.float64):
+            self._dtype = dtype
+        else:
+            try:
+                resolved = np.dtype(dtype).type
+            except TypeError as e:
+                raise ValueError(f"dtype must be np.float32 or np.float64 (or string equivalent), got {dtype!r}") from e
+            if resolved not in (np.float32, np.float64):
+                raise ValueError(f"dtype must resolve to float32 or float64, got {resolved.__name__}")
+            self._dtype = resolved
+        # Companion complex dtype for FFT outputs.  numpy<2 (np.fft) always upcasts
+        # to complex128 regardless of input precision; we cast back so the rest of
+        # the pipeline stays in self._dtype.  Harmless on numpy 2+ and on cupy
+        # (which already respects input precision).
+        self._complex_dtype = np.complex64 if self._dtype is np.float32 else np.complex128
         # kWaveGrid doesn't have pml_size_x attrs; warn if PML will silently be disabled
         if pml_size is None:
             from kwave.kgrid import kWaveGrid as _KWG
@@ -190,9 +245,9 @@ class Simulation:
         self.Nt = int(self.kgrid.Nt)
         self.dt = float(self.kgrid.dt)
 
-        self.c0 = _expand_to_grid(self.medium.sound_speed, self.grid_shape, xp, "sound_speed")
+        self.c0 = _expand_to_grid(self.medium.sound_speed, self.grid_shape, xp, "sound_speed", dtype=self._dtype)
         density = getattr(self.medium, "density", None)
-        self.rho0 = _expand_to_grid(density if density is not None else 1000.0, self.grid_shape, xp, "density")
+        self.rho0 = _expand_to_grid(density if density is not None else 1000.0, self.grid_shape, xp, "density", dtype=self._dtype)
         self.c_ref = float(xp.max(self.c0))
 
         self._setup_sensor_mask()
@@ -246,6 +301,7 @@ class Simulation:
         record = getattr(self.sensor, "record", None) or ("p", "p_final")
         if isinstance(record, str):
             record = (record,)
+        _warn_u_non_staggered_aliases(record)
         self.record = set(record)
         if "u" in self.record:
             self.record.discard("u")
@@ -255,7 +311,8 @@ class Simulation:
             self.record.update(f"u{a}_staggered" for a in "xyz"[: self.ndim])
 
         # Expand shorthand velocity keys: u_max → ux_max, uy_max, uz_max
-        for suffix in ("_max", "_min", "_rms", "_final"):
+        # ("u_non_staggered" is MATLAB's name for what this solver records as "ux", "uy", "uz")
+        for suffix in ("_max", "_min", "_rms", "_final", "_non_staggered"):
             if f"u{suffix}" in self.record:
                 self.record.discard(f"u{suffix}")
                 self.record.update(f"u{a}{suffix}" for a in "xyz"[: self.ndim])
@@ -269,12 +326,25 @@ class Simulation:
                 self.record.discard("I_avg")
                 self.record.update(f"I{a}_avg" for a in "xyz"[: self.ndim])
 
+        # Reject fields the solver would otherwise silently drop (e.g. "u_split_field", "p_max_all")
+        axes = "xyz"[: self.ndim]
+        supported = {"p", "p_max", "p_min", "p_rms", "p_final"}
+        supported.update(f"u{a}{s}" for a in axes for s in ("", "_staggered", "_non_staggered", "_max", "_min", "_rms", "_final"))
+        supported.update(f"I{a}{s}" for a in axes for s in ("", "_avg"))
+        unsupported = sorted(str(k) for k in self.record - supported)
+        if unsupported:
+            shorthands = {"u", "u_staggered", "u_non_staggered", "u_max", "u_min", "u_rms", "u_final", "I", "I_avg"}
+            raise ValueError(
+                f"Unsupported sensor.record field(s) for the Python backend ({self.ndim}D): {unsupported}. "
+                f"Supported fields: {sorted(supported | shorthands)}"
+            )
+
         # Snapshot of what the user actually requested (after shorthand expansion)
         self._requested_record = set(self.record)
 
-        # Add internal dependencies: aggregates need base time-series, intensity needs p + u
+        # Add internal dependencies: aggregates and the non-staggered alias need base time-series, intensity needs p + u
         for key in list(self.record):
-            for suffix in ("_max", "_min", "_rms"):
+            for suffix in ("_max", "_min", "_rms", "_non_staggered"):
                 if key.endswith(suffix):
                     self.record.add(key[: -len(suffix)])
         if any(k.startswith("I") for k in self._requested_record):
@@ -351,31 +421,38 @@ class Simulation:
                 pml_alpha = float(self._pml_alpha_override[axis])
             else:
                 pml_alpha = float(getattr(self.kgrid, f"pml_alpha_{name}", 0))
-            self.pml_sizes.append(pml_size if pml_alpha != 0 else 0)
+            # Crop by the PML thickness even when pml_alpha == 0: callers pad the grid by pml_size regardless of absorption
+            self.pml_sizes.append(pml_size)
 
             if pml_size == 0 or pml_alpha == 0:
                 shape = [1] * self.ndim
                 shape[axis] = N
-                self.pml_list.append(xp.ones(shape, dtype=float))
-                self.pml_sg_list.append(xp.ones(shape, dtype=float))
+                self.pml_list.append(xp.ones(shape, dtype=self._dtype))
+                self.pml_sg_list.append(xp.ones(shape, dtype=self._dtype))
             else:
-                # dimension=2 gives shape (1, N) which we reshape for broadcasting
+                # dimension=2 gives shape (1, N) which we reshape for broadcasting.
+                # get_pml returns float64; cast so the per-step PML multiply doesn't
+                # upcast self.p / self.u (would silently break dtype='single').
                 pml = get_pml(N, dx, self.dt, self.c_ref, pml_size, pml_alpha, staggered=False, dimension=2, xp=xp)
                 pml_sg = get_pml(N, dx, self.dt, self.c_ref, pml_size, pml_alpha, staggered=True, dimension=2, xp=xp)
 
                 shape = [1] * self.ndim
                 shape[axis] = N
-                self.pml_list.append(pml.flatten().reshape(shape))
-                self.pml_sg_list.append(pml_sg.flatten().reshape(shape))
+                self.pml_list.append(pml.flatten().reshape(shape).astype(self._dtype))
+                self.pml_sg_list.append(pml_sg.flatten().reshape(shape).astype(self._dtype))
 
     def _setup_kspace_operators(self):
         """Build k-space gradient/divergence operators for each dimension."""
         xp = self.xp
         self.k_list = []
 
-        # First pass: build k-vectors for each dimension
+        # First pass: build k-vectors for each dimension.
+        # ``fftfreq`` returns float64 by default; cast so the k-space operators
+        # (kappa, op_grad_list, op_div_list, _k_mag) match self._dtype.  Without
+        # this cast, _diff's FFT round-trip with a float64 op upcasts the
+        # float32 field back to float64 -- silently breaking dtype='single'.
         for axis, (N, dx) in enumerate(zip(self.grid_shape, self.spacing)):
-            k = 2 * np.pi * xp.fft.fftfreq(N, d=dx)
+            k = (2 * np.pi * xp.fft.fftfreq(N, d=dx)).astype(self._dtype)
             shape = [1] * self.ndim
             shape[axis] = N
             self.k_list.append(k.reshape(shape))
@@ -424,7 +501,7 @@ class Simulation:
         if not _is_enabled(getattr(self.medium, "alpha_coeff", 0)):
             return None, None
         alpha_power = float(self.xp.array(getattr(self.medium, "alpha_power", 1.5)).flatten()[0])
-        alpha_coeff = _expand_to_grid(self.medium.alpha_coeff, self.grid_shape, self.xp, "alpha_coeff")
+        alpha_coeff = _expand_to_grid(self.medium.alpha_coeff, self.grid_shape, self.xp, "alpha_coeff", dtype=self._dtype)
         return db2neper(alpha_coeff, alpha_power), alpha_power
 
     def _init_absorption(self, alpha_np, alpha_power):
@@ -504,9 +581,9 @@ class Simulation:
             self._nonlinearity = lambda rho: 0
             self._nl_factor = lambda rho_split: 1.0
         else:
-            self.BonA = _expand_to_grid(BonA_raw, self.grid_shape, self.xp, "BonA")
+            self.BonA = _expand_to_grid(BonA_raw, self.grid_shape, self.xp, "BonA", dtype=self._dtype)
             self._nonlinearity = lambda rho: self.BonA * rho**2 / (2 * self.rho0)
-            self._nl_factor = lambda rho_split: (2 * sum(rho_split) + self.rho0) / self.rho0
+            self._nl_factor = lambda rho_split: (2 * _array_sum(rho_split) + self.rho0) / self.rho0
 
     def _setup_source_operators(self):
         """Build time-varying source injection operators.
@@ -560,26 +637,20 @@ class Simulation:
                 grid_size=grid_size,
                 source_kappa=self.source_kappa,
                 diff_fn=self._diff,
+                dtype=self._dtype,
             )
 
-        # --- Pressure source (per-axis spacing for non-isotropic grids) ---
+        # --- Pressure source ---
         p_mask = getattr(self.source, "p_mask", 0)
         p_signal = getattr(self.source, "p", 0)
         p_mode = getattr(self.source, "p_mode", None) or "additive"
         n_rho_splits = self.ndim  # pressure splits evenly across density components
         if _is_enabled(p_mask) and _is_enabled(p_signal):
             c0_src = source_scale(p_mask, self.c0)
-            if p_mode == "dirichlet":
-                scale = 1.0 / (n_rho_splits * c0_src**2)
-                op = build_op(p_mask, p_signal, p_mode, scale)
-                self._source_p_ops = [op] * self.ndim
-            else:
-                # Per-axis: rho_i += source.p * 2*dt / (n_rho_splits * c0 * d_i)
-                self._source_p_ops = []
-                for i in range(self.ndim):
-                    di = self.spacing[i]
-                    scale_i = 2 * self.dt / (n_rho_splits * c0_src * di)
-                    self._source_p_ops.append(build_op(p_mask, p_signal, p_mode, scale_i))
+            # kspaceFirstOrder_scaleSourceTerms: dx is used for every density split, also when dx != dy
+            dirichlet = p_mode == "dirichlet"
+            scale = 1.0 / (n_rho_splits * c0_src**2) if dirichlet else 2 * self.dt / (n_rho_splits * c0_src * self.spacing[0])
+            self._source_p_ops = [build_op(p_mask, p_signal, p_mode, scale)] * self.ndim
         else:
             self._source_p_ops = [_noop_source] * self.ndim
 
@@ -606,10 +677,10 @@ class Simulation:
         """Initialize pressure, velocity, and density fields."""
         xp = self.xp
 
-        self.p = xp.zeros(self.grid_shape, dtype=float)
-        self.u = [xp.zeros(self.grid_shape, dtype=float) for _ in range(self.ndim)]
+        self.p = xp.zeros(self.grid_shape, dtype=self._dtype)
+        self.u = [xp.zeros(self.grid_shape, dtype=self._dtype) for _ in range(self.ndim)]
         # Split density per dimension enables independent PML absorption in each direction
-        self.rho_split = [xp.zeros(self.grid_shape, dtype=float) for _ in range(self.ndim)]
+        self.rho_split = [xp.zeros(self.grid_shape, dtype=self._dtype) for _ in range(self.ndim)]
 
         if self.use_sg:
             self.rho0_staggered = [self._stagger(self.rho0, axis) for axis in range(self.ndim)]
@@ -623,12 +694,12 @@ class Simulation:
         # Sensor data storage (sized based on record_start_index)
         self.sensor_data = {}
         if "p" in self.record:
-            self.sensor_data["p"] = xp.zeros((self.n_sensor_points, self.num_recorded_time_points), dtype=float)
+            self.sensor_data["p"] = xp.zeros((self.n_sensor_points, self.num_recorded_time_points), dtype=self._dtype)
         for a in "xyz"[: self.ndim]:
             for suffix in ("", "_staggered"):
                 v = f"u{a}{suffix}"
                 if v in self.record:
-                    self.sensor_data[v] = xp.zeros((self.n_sensor_points, self.num_recorded_time_points), dtype=float)
+                    self.sensor_data[v] = xp.zeros((self.n_sensor_points, self.num_recorded_time_points), dtype=self._dtype)
 
         # Spectral shift: move velocity from staggered (mid-cell) to collocated (pressure) grid
         self.unstagger_ops = [xp.exp(-1j * self.k_list[ax] * self.spacing[ax] / 2) for ax in range(self.ndim)]
@@ -636,12 +707,12 @@ class Simulation:
         # Initial pressure source (p0)
         p0_raw = getattr(self.source, "p0", 0)
         if _is_enabled(p0_raw):
-            p0 = _expand_to_grid(p0_raw, self.grid_shape, xp, "p0")
+            p0 = _expand_to_grid(p0_raw, self.grid_shape, xp, "p0", dtype=self._dtype)
             if self.smooth_p0 and self.ndim >= 2:
                 from kwave.utils.filters import smooth
 
                 # smooth() is order-agnostic (uses FFT on shape)
-                p0 = xp.asarray(smooth(_to_cpu(p0), restore_max=True))
+                p0 = xp.asarray(smooth(_to_cpu(p0), restore_max=True), dtype=self._dtype)
             self._p0_initial = p0
         else:
             self._p0_initial = None
@@ -657,16 +728,16 @@ class Simulation:
 
         # Momentum equation: du_i/dt = -grad_i(p)/rho, with PML
         # Share forward FFT of p across all gradient axes
-        P = xp.fft.fftn(self.p)
+        P = xp.fft.fftn(self.p).astype(self._complex_dtype, copy=False)
         for i in range(self.ndim):
             pml_sg = self.pml_sg_list[i]
-            grad_p_i = xp.real(xp.fft.ifftn(self.op_grad_list[i] * P))
+            grad_p_i = xp.real(xp.fft.ifftn(self.op_grad_list[i] * P)).astype(self._dtype, copy=False)
             self.u[i] = pml_sg * (pml_sg * self.u[i] - self.dt_over_rho0[i] * grad_p_i)
             self.u[i] = self._source_u_ops[i](self.t, self.u[i])
 
         # Mass conservation: drho_i/dt = -rho0 * div_i(u_i) * nl_factor, with PML
         nl_factor = self._nl_factor(self.rho_split)
-        div_u_total = xp.zeros(self.grid_shape, dtype=float)
+        div_u_total = xp.zeros(self.grid_shape, dtype=self._dtype)
         for i in range(self.ndim):
             pml = self.pml_list[i]
             div_u_i = self._diff(self.u[i], self.op_div_list[i])
@@ -675,8 +746,10 @@ class Simulation:
             self.rho_split[i] = self._source_p_ops[i](self.t, self.rho_split[i])
 
         # Equation of state:  p = c0^2 * (rho + absorption - dispersion + nonlinearity)
-        rho_total = sum(self.rho_split)
-        self.p = self.c0_sq * (rho_total + self._absorption(div_u_total) - self._dispersion(rho_total) + self._nonlinearity(rho_total))
+        rho_total = _array_sum(self.rho_split)
+        self.p = self.c0_sq * (
+            rho_total + self._absorption(div_u_total) - self._dispersion(rho_total) + self._nonlinearity(rho_total)
+        )
 
         # At t=0, override equation of state with p0; set u(dt/2) for leapfrog.
         # MATLAB convention (kspaceFirstOrder2D.m line 920): u(dt/2) = +dt/(2*rho) * grad(p0)
@@ -695,7 +768,7 @@ class Simulation:
                 self.sensor_data["p"][:, file_index] = self._extract(self.p)
             for i, a in enumerate("xyz"[: self.ndim]):
                 if f"u{a}" in self.sensor_data:  # non-staggered (collocated with pressure)
-                    shifted = xp.real(xp.fft.ifftn(self.unstagger_ops[i] * xp.fft.fftn(self.u[i])))
+                    shifted = xp.real(xp.fft.ifftn(self.unstagger_ops[i] * xp.fft.fftn(self.u[i]))).astype(self._dtype, copy=False)
                     self.sensor_data[f"u{a}"][:, file_index] = self._extract(shifted)
                 if f"u{a}_staggered" in self.sensor_data:  # raw staggered grid
                     self.sensor_data[f"u{a}_staggered"][:, file_index] = self._extract(self.u[i])
@@ -720,11 +793,15 @@ class Simulation:
         for k in list(self.sensor_data):
             result[k] = _to_cpu(self.sensor_data.pop(k))
         result.update(_compute_aggregates(result, self.ndim, self.record))
+        for a in "xyz"[: self.ndim]:
+            if f"u{a}_non_staggered" in self._requested_record:
+                result[f"u{a}_non_staggered"] = result[f"u{a}"]
         if "p" in result and any(f"u{a}" in result for a in "xyz"):
             if any(k.startswith("I") for k in self._requested_record):
                 result.update(acoustic_intensity(result))
-        # Final-state snapshots: interior grid (excluding PML) at last timestep
-        interior = tuple(slice(s, N - s if s else None) for s, N in zip(self.pml_sizes, self.grid_shape))
+        # Final-state snapshots at last timestep: full grid if the PML is inside the user grid, else interior (excluding PML)
+        pml_crop = (0,) * self.ndim if self.pml_inside else self.pml_sizes
+        interior = tuple(slice(s, N - s if s else None) for s, N in zip(pml_crop, self.grid_shape))
         if "p_final" in self._requested_record:
             result["p_final"] = _to_cpu(self.p[interior].copy())
         if any(f"u{a}_final" in self._requested_record for a in "xyz"):
@@ -749,7 +826,7 @@ class Simulation:
         if op is None:
             return f
         xp = self.xp
-        return xp.real(xp.fft.ifftn(op * xp.fft.fftn(f)))
+        return xp.real(xp.fft.ifftn(op * xp.fft.fftn(f))).astype(self._dtype, copy=False)
 
     def _stagger(self, arr, axis):
         """Compute staggered grid values (average neighbors along axis)."""

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "k-Wave-python"
 dynamic = ["version"]
-description = "Acoustics toolbox for time domain acoustic and ultrasound simulations in complex and tissue-realistic media."
+description = "Acoustics toolbox for time-domain acoustic and ultrasound simulations in complex and tissue-realistic media."
 readme = "docs/README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -26,11 +26,11 @@ classifiers = [
 dependencies = [
     "h5py==3.16.0",
     "scipy==1.15.3",
-    "opencv-python==4.13.0.92",
-    "deepdiff==9.0.0",
+    "pillow==12.3.0",
+    "deepdiff==9.1.0",
     "numpy>=1.22.2,<2.3.0",
     "matplotlib==3.10.9",
-    "beartype==0.22.9",
+    "beartype==0.23.1",
     "jaxtyping==0.3.7",
     "deprecated>=1.2.14",
     "tqdm>=4.60"
@@ -45,18 +45,21 @@ Bug-tracker = "https://github.com/waltsims/k-wave-python/issues"
 [project.optional-dependencies]
 test = ["pytest",
         "pytest-xdist",
-        "coverage==7.14.0",
+        "coverage==7.16.2",
         "phantominator",
         "testfixtures==8.3.0",
-        "requests==2.34.0"]
-example = ["gdown==6.0.0"]
+        "requests==2.34.2",
+        "psutil>=5.9"]
+example = ["gdown==7.0.1"]
+benchmark = ["psutil>=5.9"]
 docs = [ "sphinx<9",
     "sphinx-mdinclude==0.6.2",
     "sphinx-copybutton==0.5.2",
-    "sphinx-tabs==3.4.5",
-    "sphinx-toolbox==4.1.2",
+    "sphinx-tabs==3.5.0",
+    "sphinx-toolbox==4.4.0",
     "furo==2025.12.19"]
-dev = ["pre-commit==4.6.0"]
+dev = ["pre-commit==4.6.2"]
+gpu = ["cupy-cuda12x[ctk]"]
 
 [tool.hatch.version]
 path = "kwave/__init__.py"

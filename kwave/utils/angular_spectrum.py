@@ -100,19 +100,7 @@ def angular_spectrum(
     if data_cast == "double":
         data_cast = "off"
 
-    # create empty string to hold extra cast variable for use
-    # with the parallel computing toolbox
     data_cast_prepend = ""
-
-    # replace PCT options with gpuArray
-    if data_cast == "gpuArray-single":
-        data_cast = "gpuArray"
-        data_cast_prepend = "single"
-    elif data_cast == "gpuArray-double":
-        data_cast = "gpuArray"
-
-    if data_cast == "gpuArray":
-        raise NotImplementedError("processing with GPU is not supported in the Python implementation of the kWave")
 
     # check for structured medium input
     if isinstance(medium, dict):
@@ -319,7 +307,7 @@ def angular_spectrum(
                 )
             else:
                 pressure_time_step_exp = np.concatenate(
-                    (pressure_time_step, np.flip(np.conj(pressure_time_step[:, :, 1:-2]), axis=2)), axis=2
+                    (pressure_time_step, np.flip(np.conj(pressure_time_step[:, :, 1:-1]), axis=2)), axis=2
                 )
 
             # Take inverse Fourier transform to recover time domain data

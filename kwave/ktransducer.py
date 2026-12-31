@@ -715,6 +715,9 @@ class NotATransducer(kSensor):
                     )
                     * apodization[element_index]
                 )
+            else:
+                # No delay — still apply apodization weight
+                sensor_data[element_index, :] *= apodization[element_index]
 
         # Form the line summing across the elements
         line = np.sum(sensor_data, axis=0)
@@ -725,7 +728,7 @@ class NotATransducer(kSensor):
         if sensor_data.shape[0] != (self.number_active_elements * self.transducer.element_width * self.transducer.element_length):
             raise ValueError(
                 "The number of time series in the input sensor_data must "
-                "match the number of grid points in the active tranducer elements."
+                "match the number of grid points in the active transducer elements."
             )
 
         # get index of which element each time series belongs to
