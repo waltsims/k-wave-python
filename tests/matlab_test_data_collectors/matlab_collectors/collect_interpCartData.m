@@ -1,8 +1,6 @@
 all_params = {
     {1600, 10, 64, 0.2e-3, 'nearest'},...
-    {1540, 20, 128, 0.1e-3, 'nearest'},...
-    {1500, 40, 300, 0.5e-4, 'nearest'},...
-    {1500, 40, 300, 0.5e-4, 'linear'}
+    {1500, 20, 128, 0.1e-3, 'linear'}
     };
 
 
@@ -29,8 +27,9 @@ for idx=1:length(all_params)
         ball_z_pos = 22;            % [grid points]
         ball_radius = 3;            % [grid points]
 
-        % define a Cartesian sensor
+        % define a Cartesian spherical sensor
         sensor_radius = 4e-3;       % [m]
+        center_pos = [0, 0, 0];     % [m]
         num_sensor_points = 100;
 
         % define the properties of the propagation medium
@@ -38,12 +37,12 @@ for idx=1:length(all_params)
         if dim == 2
             sensor_mask = makeCartCircle(sensor_radius, num_sensor_points, [0, 0]);
             kgrid = kWaveGrid(Nx, dx, Ny, dy);
-            % create a binary sensor mask of an equivalent continuous circle
+            % create a binary sensor mask of an equivalent continuous sphere
             sensor_radius_grid_points = round(sensor_radius / kgrid.dx);
             p0_binary = ball_magnitude * makeCircle(Nx, Ny, ball_x_pos, ball_y_pos, ball_radius);
             binary_sensor_mask = makeDisc(kgrid.Nx, kgrid.Ny, 0, 0, sensor_radius_grid_points);
         else
-            sensor_mask = makeCartSphere(sensor_radius, num_sensor_points, [0, 0, 0], false);
+            sensor_mask = makeCartSphere(sensor_radius, num_sensor_points, center_pos, false);
             kgrid = kWaveGrid(Nx, dx, Ny, dy, Nz, dz);
             % create a binary sensor mask of an equivalent continuous sphere
             sensor_radius_grid_points = round(sensor_radius / kgrid.dx);
@@ -53,7 +52,7 @@ for idx=1:length(all_params)
         interp_method = params{end};
         % create the time array
         kgrid.makeTime(medium_sound_speed);
-        % mock the simulation with a distinct phase at each sensor position
+        % mock the simulation
         phase_shifts = linspace(0, 2 * pi, num_sensor_points);
         sensor_data = sin(2 * pi * (1:kgrid.Nt) / kgrid.Nt + phase_shifts.');
         % smooth the initial pressure distribution and restore the magnitude
@@ -73,3 +72,4 @@ for idx=1:length(all_params)
 end
 
 recorder.saveRecordsToDisk();
+
