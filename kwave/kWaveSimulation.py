@@ -796,17 +796,6 @@ class kWaveSimulation(object):
                         # the order of the binary sensor_mask
                         if self.time_rev:
                             raise NotImplementedError
-                            """
-                            # append the reordering data
-                            new_col_pos = length(sensor.time_reversal_boundary_data(1, :)) + 1;
-                            sensor.time_reversal_boundary_data(:, new_col_pos) = order_index;
-        
-                            # reorder p0 based on the order_index
-                            sensor.time_reversal_boundary_data = sort_rows(sensor.time_reversal_boundary_data, new_col_pos);
-        
-                            # remove the reordering data
-                            sensor.time_reversal_boundary_data = sensor.time_reversal_boundary_data(:, 1:new_col_pos - 1);
-                            """
             else:
                 # set transducer sensor flag
                 self.transducer_sensor = True
@@ -932,27 +921,7 @@ class kWaveSimulation(object):
 
             # check for time varying stress source input and set source flag
             if any([(getattr(self.source, k) is not None) for k in ["sxx", "syy", "szz", "sxy", "sxz", "syz", "s_mask"]]):
-                # create an indexing variable corresponding to the location of all
-                # the source elements
                 raise NotImplementedError
-                "s_source_pos_index = find(source.s_mask != 0);"
-
-                # check if the mask is binary or labelled
-                "s_unique = unique(source.s_mask);"
-
-                # create a second indexing variable
-                if eng.eval("numel(s_unique) <= 2 && sum(s_unique) == 1"):  # noqa: F821
-                    # set signal index to all elements
-                    eng.workspace["s_source_sig_index"] = ":"  # noqa: F821
-
-                else:
-                    # set signal index to the labels (this allows one input signal
-                    # to be used for each source label)
-                    s_source_sig_index = source.s_mask(source.s_mask != 0)  # noqa
-
-                f"s_source_pos_index = {self.index_data_type}(s_source_pos_index);"
-                if self.source_s_labelled:
-                    f"s_source_sig_index = {self.index_data_type}(s_source_sig_index);"
 
         else:
             # ----------------------
