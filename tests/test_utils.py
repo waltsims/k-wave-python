@@ -235,6 +235,39 @@ def test_apply_filter_zero_phase():
     assert np.argmax(np.abs(causal)) > 200  # the causal filter delays the pulse
 
 
+@pytest.mark.parametrize(
+    "stop_band_atten, filter_type, zero_phase, column",
+    [
+        (60, "LowPass", False, False),  # Kaiser beta, atten > 50
+        (40, "LowPass", False, False),  # Kaiser beta, 21..50
+        (20, "LowPass", False, False),  # rectangular window, atten < 21
+        (60, "HighPass", False, False),
+        (40, "HighPass", True, False),
+        (20, "LowPass", True, True),  # column-vector input
+    ],
+)
+def test_apply_filter_passband(stop_band_atten, filter_type, zero_phase, column):
+    fs, n = 1e6, 2000
+    t = np.arange(n) / fs
+    low_f, high_f = 2e4, 4e5
+    signal = (np.sin(2 * np.pi * low_f * t) + np.sin(2 * np.pi * high_f * t))[None]
+    cutoff_f = 2e5 if filter_type == "LowPass" else 1e5
+    filtered = apply_filter(
+        signal.T if column else signal, fs, cutoff_f, filter_type, zero_phase=zero_phase, stop_band_atten=stop_band_atten
+    )
+    assert filtered.shape == (1, n)
+    window = slice(500, 1500)
+    amps = 2 * abs(np.exp(-2j * np.pi * np.array([low_f, high_f])[:, None] * t[window]) @ filtered[0, window]) / 1000
+    kept, rejected = (amps[0], amps[1]) if filter_type == "LowPass" else (amps[1], amps[0])
+    assert kept > 0.85
+    assert rejected < 0.1
+
+
+def test_apply_filter_unknown_type():
+    with pytest.raises(ValueError, match="Unknown filter type"):
+        apply_filter(np.ones((1, 32)), fs=1e6, cutoff_f=1e5, filter_type="Notch")
+
+
 def test_filter_time_series_zero_phase():
     kgrid = kWaveGrid([64], [1e-4])
     kgrid.makeTime(1500.0)
