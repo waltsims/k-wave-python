@@ -50,6 +50,14 @@ class TestExecutionOptions:
         assert kwargs["backend"] == "cpp"
         assert kwargs["device"] == "gpu"
 
+    @pytest.mark.parametrize("backend", ["CUDA", "MLX"])
+    def test_explicit_gpu_backend(self, backend):
+        # An explicit GPU backend must select the GPU even without is_gpu_simulation=True.
+        opts = SimulationExecutionOptions(backend=backend)
+        kwargs = options_to_kwargs(execution_options=opts)
+        assert kwargs["backend"] == "cpp"
+        assert kwargs["device"] == "gpu"
+
     def test_omp_backend(self):
         opts = SimulationExecutionOptions(is_gpu_simulation=False)
         kwargs = options_to_kwargs(execution_options=opts)
