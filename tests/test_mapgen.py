@@ -24,6 +24,7 @@ TRANSLATED = np.array([1.0, 1.0, 1.0])
     [
         (POS, POS, True),
         (POS, POS + 1e-13, True),
+        (POS, [1e-9, 0.0, 0.0], True),
         (TRANSLATED, TRANSLATED, True),
         (TRANSLATED, TRANSLATED + [0.0, 0.0, 1e-6], False),
     ],
@@ -40,3 +41,8 @@ def test_make_cart_disc_coincident_focus(disc_pos, focus_pos, coincident):
 def test_make_cart_disc_distinct_focus():
     disc = make_cart_disc(POS, 0.01, FOCUS, 20)
     assert disc.shape[0] == 3
+
+
+def test_make_cart_disc_orients_toward_short_focus_offset():
+    disc = make_cart_disc(POS, 0.01, [1e-6, 0.0, 0.0], 20)
+    assert np.allclose(disc[0], 0)

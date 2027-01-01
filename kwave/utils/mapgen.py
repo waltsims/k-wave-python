@@ -113,7 +113,7 @@ def make_cart_disc(
     # specified disc
     if len(disc_pos) == 3:
         # check the focus position isn't coincident with the disc position
-        if np.linalg.norm(np.asarray(focus_pos) - np.asarray(disc_pos)) < 1e-12:
+        if np.isclose(np.linalg.norm(np.asarray(focus_pos) - np.asarray(disc_pos)), 0):
             raise ValueError("The focus_pos must be different from the disc_pos.")
 
         # compute rotation matrix and apply
