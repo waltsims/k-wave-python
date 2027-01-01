@@ -71,7 +71,7 @@ Development instructions can be found [here](https://k-wave-python.readthedocs.i
 
 ## Related Projects
 
-1. [k-Wave](https://github.com/ucl-bug/k-wave): A MATLAB toolbox for the time-domain simulation of acoustic wave fields.
+1. [k-Wave](https://github.com/ucl-bug/k-wave): the reference toolbox for time-domain simulation of acoustic wave fields.
 2. [j-wave](https://github.com/ucl-bug/jwave): Differentiable acoustic simulations in JAX.
 3. [ADSeismic.jl](https://github.com/kailaix/ADSeismic.jl): a finite difference acoustic simulator with support for AD
    and JIT compilation in Julia.

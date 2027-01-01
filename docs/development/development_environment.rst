@@ -26,12 +26,14 @@ Testing
 
     uv run pytest
 
-Most tests run without MATLAB. Tests that need MATLAB reference data will skip gracefully if the references are not available.
+Most tests run without the optional reference archive. Tests that need
+those files skip gracefully if the references are not available.
 
 .. note::
-   **Without MATLAB:** Download pre-generated references from
+   Download pre-generated references from
    `GitHub CI <https://nightly.link/waltsims/k-wave-python/workflows/pytest/master/matlab_reference_test_values.zip>`_
-   and unpack into ``tests/matlab_test_data_collectors/python_testers/collectedValues/``.
+   and unpack them into the collectors directory used by the integration
+   tests.
 
 Test coverage:
 

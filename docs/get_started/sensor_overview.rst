@@ -62,9 +62,9 @@ Useful fields:
 * ``"u"`` — particle velocity (``ux``, ``uy``, ``uz``)
 * ``"I"`` — acoustic intensity
 
-On the Python backend, ``"u"`` is the *non-staggered* velocity (MATLAB
-``u_non_staggered``). The staggered field is ``"u_staggered"``. Both are
-stored at time ``t - dt/2``. See :doc:`../fundamentals/staggered_grids`.
+On the Python backend, ``"u"`` is the *non-staggered* velocity. The
+staggered field is ``"u_staggered"``. Both are stored at time
+``t - dt/2``. See :doc:`../fundamentals/staggered_grids`.
 
 Full-grid movies
 ----------------

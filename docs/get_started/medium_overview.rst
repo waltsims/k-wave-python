@@ -67,16 +67,12 @@ Absorption and dispersion
 -------------------------
 
 Soft tissue attenuates approximately as a power law
-
-.. math::
-
-   \alpha(f) = \alpha_0 f^{y}
-
-with ``alpha_coeff`` = :math:`\alpha_0` in dB/(MHz\ :sup:`y` cm) and
-``alpha_power`` = :math:`y`. Causality ties that absorption to dispersion:
-higher frequencies travel slightly faster. ``alpha_power = 1`` is singular
-in the dispersion term; use a value close to 1, or set
-``alpha_mode="no_dispersion"`` if you only want the loss.
+:math:`\alpha(\omega)=\alpha_0\omega^y`, with ``alpha_coeff`` =
+:math:`\alpha_0` and ``alpha_power`` = :math:`y`. Causality ties that
+loss to dispersion: phase speed rises with frequency for
+:math:`0<y<2` (:math:`y\neq 1`), is constant at :math:`y=2`, and falls
+for :math:`2<y<3`. The equations, the pulse figure, and
+``alpha_mode`` are in :doc:`../fundamentals/absorption_dispersion`.
 
 Nonlinearity
 ------------

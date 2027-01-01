@@ -50,6 +50,8 @@ jumps refract.
 3. Absorption, dispersion, nonlinearity
 ---------------------------------------
 
+* :doc:`fundamentals/absorption_dispersion` — power-law loss, dispersion,
+  and a pulse recorded at four depths
 * Homogeneous and monopole examples above already set ``alpha_coeff``
   and ``alpha_power``
 * :ghfile:`Modelling nonlinearity <examples/na_modelling_nonlinearity.py>` —
@@ -107,6 +109,6 @@ Legacy scripts
 --------------
 
 :ghdir:`examples/legacy` still uses ``kspaceFirstOrder2D`` / ``3D`` and
-``SimulationOptions``. Those files are kept for comparison with the
-MATLAB toolbox. They are not part of this learning path. See the
+``SimulationOptions``. Those files are kept for comparison with older
+scripts. They are not part of this learning path. See the
 :doc:`migration/index`.

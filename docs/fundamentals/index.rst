@@ -21,3 +21,13 @@ or a grid choice you already met in the Quickstart.
 The four objects still describe the physics. These guardrails describe
 the discretisation. Change ``dx``, ``dt``, or the PML, and you change
 the numerical experiment even if the medium and source stay the same.
+
+Physics, in ladder order
+------------------------
+
+After the homogeneous pulse, the medium starts to matter. Heterogeneous
+impedance is on :doc:`../get_started/medium_overview`. Absorption comes
+next, then nonlinearity.
+
+6. :doc:`absorption_dispersion` — power-law loss, dispersion, and the
+   fractional-Laplacian terms

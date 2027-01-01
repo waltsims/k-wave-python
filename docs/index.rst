@@ -34,7 +34,8 @@ Work through these sections in order. Each one assumes the previous.
    :doc:`get_started/source_overview`,
    :doc:`get_started/sensor_overview` — how each object is built.
 3. :doc:`fundamentals/index` — the numerical guardrails that decide whether
-   a result is trustworthy: PPW, CFL, PML, staggered grids, smoothing.
+   a result is trustworthy: PPW, CFL, PML, staggered grids, smoothing,
+   then absorption and dispersion.
 4. :doc:`examples_guide` — physics examples, from a homogeneous pulse to
    transducers and reconstruction.
 5. :doc:`execution/index` — Python vs C++, CPU vs GPU, precision, and 3-D
@@ -70,6 +71,7 @@ Work through these sections in order. Each one assumes the previous.
    fundamentals/pml_fft
    fundamentals/staggered_grids
    fundamentals/staircasing_smoothing
+   fundamentals/absorption_dispersion
 
 .. toctree::
    :maxdepth: 2

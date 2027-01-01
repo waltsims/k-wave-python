@@ -29,7 +29,7 @@ What the sensor returns
 On the Python backend the names are explicit:
 
 * ``record=["u"]`` stores **non-staggered** velocity under ``"ux"``,
-  ``"uy"``, ``"uz"`` (MATLAB's ``u_non_staggered``)
+  ``"uy"``, ``"uz"``
 * ``record=["u_staggered"]`` stores the native staggered field under
   ``"ux_staggered"``, …
 
@@ -37,8 +37,7 @@ Both are recorded at time ``t - dt/2``, because velocity is staggered
 in time as well as in space (a leapfrog layout). Pressure is stored on
 the integer steps.
 
-If you compare a Python-backend velocity trace with a MATLAB ``sensor.ux``
-trace, check which grid each one is on. Mixing them produces a half-pixel
+Mixing a non-staggered trace with a staggered one produces a half-pixel
 shift that looks like a timing error.
 
 When staggering matters
