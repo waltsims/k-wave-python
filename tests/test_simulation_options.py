@@ -1,4 +1,5 @@
 import warnings
+from dataclasses import replace
 
 import pytest
 
@@ -25,7 +26,9 @@ def test_cartesian_interp_alias(kwargs, warn, expected, error):
         else:
             opts = SimulationOptions(**kwargs)
             assert opts.cartesian_interp == expected
-            assert opts.cart_interp == expected
+            flipped = "linear" if expected == "nearest" else "nearest"
+            replaced = replace(opts, cartesian_interp=flipped)
+            assert replaced.cartesian_interp == flipped
     dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     if warn:
         assert len(dep) == 1

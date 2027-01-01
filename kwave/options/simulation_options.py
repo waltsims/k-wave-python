@@ -136,7 +136,7 @@ class SimulationOptions(object):
             self.cartesian_interp = self.cart_interp
         if self.cartesian_interp is None:
             self.cartesian_interp = "linear"
-        self.cart_interp = self.cartesian_interp
+        self.cart_interp = None
         assert self.cartesian_interp in [
             "linear",
             "nearest",
