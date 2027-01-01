@@ -25,6 +25,8 @@ DEPTHS = (80, 160, 240, 320)
 N_FRAMES, FPS = 36, 12
 Y_VALUES = (1.05, 1.5, 2.0)
 FREQ = np.linspace(0.5e6, 10e6, 400)
+# Default CFL 0.3 leaves a ~2 m/s phase-speed bias; 0.02 brings it inside the line width.
+CFL = 0.02
 
 
 def absorption_db_cm(freq, y, alpha0_db=ALPHA0_DB):
@@ -59,6 +61,9 @@ def phase_velocity(near, far, dt, dz, floor=0.05):
     """Phase speed from the unwrapped spectral phase difference."""
     freq, spec = spectrum(np.stack([near, far]), dt)
     dphi = np.unwrap(np.angle(spec[0]) - np.angle(spec[1]))
+    # A noisy bin can slip the unwrap by 2π; lock the branch to the travel time at the spectral peak.
+    peak = int(np.argmax(np.abs(spec[1])))
+    dphi += 2 * np.pi * np.round((2 * np.pi * freq[peak] * dz / C0 - dphi[peak]) / (2 * np.pi))
     loud = (np.abs(spec[0]) > floor * np.abs(spec[0]).max()) & (np.abs(spec[1]) > floor * np.abs(spec[1]).max())
     band = loud & (freq > 0) & (dphi > 0)
     speed = np.full(freq.shape, np.nan)
@@ -73,7 +78,7 @@ def alpha_np_m(freq, y=Y, alpha0_db=ALPHA0_DB):
 
 def simulate(absorbing, record_line=False):
     kgrid = kWaveGrid([NX], [DX])
-    kgrid.makeTime(C0)
+    kgrid.makeTime(C0, cfl=CFL)
     medium = kWaveMedium(sound_speed=C0, density=RHO)
     if absorbing:
         medium = kWaveMedium(sound_speed=C0, density=RHO, alpha_coeff=ALPHA0_DB, alpha_power=Y)
