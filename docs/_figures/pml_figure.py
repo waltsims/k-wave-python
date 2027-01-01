@@ -21,8 +21,14 @@ from kwave.utils.pml import get_pml
 
 HERE = Path(__file__).parent
 N, DX, C = 128, 0.1e-3, 1500.0
-N_FRAMES, VMAX, FPS = 50, 2.0, 12
+N_FRAMES, VMAX, FPS = 40, 2.0, 12
 EXTENT = [0.0, N * DX * 1e3, 0.0, N * DX * 1e3]
+# size, alpha, title. The steep case is tuned so the interface reflection is visible at VMAX.
+CASES = (
+    (20, 0.0, "no PML: waves wrap around"),
+    (4, 1000.0, "steep PML: waves reflect"),
+    (20, 2.0, "tuned PML: waves absorbed"),
+)
 
 
 def absorption(pml_size, pml_alpha, dt):
@@ -31,21 +37,23 @@ def absorption(pml_size, pml_alpha, dt):
     return -2.0 / dt * np.log(pml.ravel())
 
 
-def simulate(pml_alpha):
+def simulate(pml_size, pml_alpha):
     kgrid = kWaveGrid([N, N], [DX, DX])
     medium = kWaveMedium(sound_speed=C)
     source = kSource()
     source.p0 = 5.0 * make_disc(Vector([N, N]), Vector([N // 2, N // 2]), 8).astype(float)
     kgrid.makeTime(C)
     sensor = kSensor(mask=np.ones((N, N), dtype=bool), record=["p"])
-    result = kspaceFirstOrder(kgrid, medium, source, sensor, pml_alpha=pml_alpha, backend="python", device="cpu", quiet=True)
+    result = kspaceFirstOrder(
+        kgrid, medium, source, sensor, pml_size=pml_size, pml_alpha=pml_alpha, backend="python", device="cpu", quiet=True
+    )
     return reshape_to_grid(np.asarray(result["p"]), (N, N)), float(kgrid.dt)
 
 
 def pressure_axes():
-    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.5), constrained_layout=True)
+    fig, axes = plt.subplots(1, 3, figsize=(10.6, 3.5), constrained_layout=True)
     images = []
-    for ax, title in zip(axes, ("no PML: waves wrap around", "PML: waves absorbed")):
+    for ax, (_, _, title) in zip(axes, CASES):
         im = ax.imshow(np.zeros((N, N)), origin="lower", cmap="RdBu_r", vmin=-VMAX, vmax=VMAX, extent=EXTENT)
         ax.set_xlabel("x (mm)")
         ax.set_ylabel("y (mm)")
@@ -56,9 +64,9 @@ def pressure_axes():
     return fig, images, clock
 
 
-def show_frame(images, clock, p_wrap, p_pml, step, dt):
-    images[0].set_data(p_wrap[:, :, step].T)
-    images[1].set_data(p_pml[:, :, step].T)
+def show_frame(images, clock, fields, step, dt):
+    for im, field in zip(images, fields):
+        im.set_data(field[:, :, step].T)
     clock.set_text(f"t = {step * dt * 1e6:.1f} µs")
 
 
@@ -94,15 +102,18 @@ def save_profile(dt):
     return out
 
 
-def save_gif_and_late(p_wrap, p_pml, dt):
-    steps = np.linspace(0, p_wrap.shape[-1] - 1, N_FRAMES, dtype=int)
+def save_gif_and_late(fields, dt):
+    steps = np.linspace(0, fields[0].shape[-1] - 1, N_FRAMES, dtype=int)
     fig, images, clock = pressure_axes()
     frames = []
     for step in steps:
-        show_frame(images, clock, p_wrap, p_pml, int(step), dt)
+        show_frame(images, clock, fields, int(step), dt)
         frames.append(grab_rgb(fig))
     gif = HERE / "pml.gif"
     save_gif(frames, gif)
+    # Reflection is clearest after the outgoing wave has met the layer and returned.
+    late_step = int(steps[np.argmin(np.abs(steps * dt - 8.9e-6))])
+    show_frame(images, clock, fields, late_step, dt)
     late = HERE / "pml_late.png"
     fig.savefig(late, dpi=120)
     plt.close(fig)
@@ -110,10 +121,12 @@ def save_gif_and_late(p_wrap, p_pml, dt):
 
 
 def main():
-    p_wrap, dt = simulate(0.0)
-    p_pml, _ = simulate(2.0)
+    fields, dt = [], None
+    for pml_size, pml_alpha, _ in CASES:
+        field, dt = simulate(pml_size, pml_alpha)
+        fields.append(field)
     print(save_profile(dt))
-    for path in save_gif_and_late(p_wrap, p_pml, dt):
+    for path in save_gif_and_late(fields, dt):
         print(path)
 
 
