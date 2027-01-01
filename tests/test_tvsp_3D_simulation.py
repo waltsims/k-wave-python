@@ -71,7 +71,7 @@ def test_tvsp_3D_simulation():
     # input arguments
     simulation_options = SimulationOptions(
         data_cast="single",
-        cart_interp="nearest",
+        cartesian_interp="nearest",
         save_to_disk=True,
         input_filename=input_filename,
         save_to_disk_exit=True,
