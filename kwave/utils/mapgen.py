@@ -113,7 +113,7 @@ def make_cart_disc(
     # specified disc
     if len(disc_pos) == 3:
         # check the focus position isn't coincident with the disc position
-        if all(disc_pos == focus_pos):
+        if np.allclose(np.asarray(disc_pos), np.asarray(focus_pos)):
             raise ValueError("The focus_pos must be different from the disc_pos.")
 
         # compute rotation matrix and apply
@@ -188,9 +188,7 @@ def make_cart_bowl(
 
     # check for infinite radius of curvature, and call makeCartDisc instead
     if np.isinf(radius):
-        # bowl = make_cart_disc(bowl_pos, diameter / 2, focus_pos, num_points, plot_bowl)
-        # return bowl
-        raise NotImplementedError("make_cart_disc")
+        return make_cart_disc(bowl_pos, diameter / 2, focus_pos, num_points, plot_bowl)
 
     # compute arc angle from chord (ref: https://en.wikipedia.org/wiki/Chord_(geometry))
     varphi_max = np.arcsin(diameter / (2 * radius))
