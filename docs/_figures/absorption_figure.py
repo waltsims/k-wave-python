@@ -33,13 +33,37 @@ def absorption_db_cm(freq, y, alpha0_db=ALPHA0_DB):
 
 
 def phase_speed(freq, y, c0=C0, alpha0_db=ALPHA0_DB, f0=1e6):
-    """Kramers-Kronig phase speed from Treeby & Cox 2010, Eq. (16)."""
+    """Kramers-Kronig phase speed, Treeby & Cox 2010 Eq. (16).
+
+    ``c0`` is the thermodynamic speed used by the solver. Eq. (16) is
+    anchored at ``f0`` with the Eq. (18) phase speed, which is the same
+    curve written about that reference.
+    """
     if abs(y - 2.0) < 1e-12:
-        return np.full_like(freq, c0, dtype=float)
+        return np.full_like(np.asarray(freq, dtype=float), c0)
     alpha0 = db2neper(alpha0_db, y)
-    omega, omega0 = 2 * np.pi * freq, 2 * np.pi * f0
-    inv_c = 1 / c0 + alpha0 * np.tan(np.pi * y / 2) * (omega ** (y - 1) - omega0 ** (y - 1))
+    omega = 2 * np.pi * np.asarray(freq, dtype=float)
+    omega0 = 2 * np.pi * f0
+    cv0 = 1 / (1 / c0 + alpha0 * np.tan(np.pi * y / 2) * omega0 ** (y - 1))
+    inv_c = 1 / cv0 + alpha0 * np.tan(np.pi * y / 2) * (omega ** (y - 1) - omega0 ** (y - 1))
     return 1 / inv_c
+
+
+def spectrum(traces, dt):
+    traces = np.atleast_2d(traces)
+    freq = np.fft.rfftfreq(traces.shape[-1], dt)
+    return freq, np.fft.rfft(traces, axis=-1)
+
+
+def phase_velocity(near, far, dt, dz, floor=0.05):
+    """Phase speed from the unwrapped spectral phase difference."""
+    freq, spec = spectrum(np.stack([near, far]), dt)
+    dphi = np.unwrap(np.angle(spec[0]) - np.angle(spec[1]))
+    loud = (np.abs(spec[0]) > floor * np.abs(spec[0]).max()) & (np.abs(spec[1]) > floor * np.abs(spec[1]).max())
+    band = loud & (freq > 0) & (dphi > 0)
+    speed = np.full(freq.shape, np.nan)
+    speed[band] = 2 * np.pi * freq[band] * dz / dphi[band]
+    return freq, speed
 
 
 def alpha_np_m(freq, y=Y, alpha0_db=ALPHA0_DB):
@@ -68,7 +92,9 @@ def save_pulse(lossless, absorbing, dt, t):
     z_m = (np.array(DEPTHS) - SRC) * DX
     x_mm = z_m * 1e3
     colors = plt.cm.viridis(np.linspace(0.15, 0.85, len(DEPTHS)))
-    fig, axes = plt.subplots(2, 2, figsize=(8.8, 6.0), constrained_layout=True)
+    fig = plt.figure(figsize=(8.8, 8.6), constrained_layout=True)
+    grid = fig.add_gridspec(3, 2)
+    axes = np.array([[fig.add_subplot(grid[r, c]) for c in range(2)] for r in range(2)])
 
     t0 = max(0.0, t_us[np.argmax(np.abs(lossless[0]))] - 1.2)
     t1 = t_us[np.argmax(np.abs(lossless[-1]))] + 1.2
@@ -81,12 +107,12 @@ def save_pulse(lossless, absorbing, dt, t):
     axes[0, 0].set_title("traces: grey lossless, colour absorbing")
     axes[0, 0].legend(fontsize=8, frameon=False)
 
-    freq = np.fft.rfftfreq(absorbing.shape[1], dt)
-    spec0 = np.abs(np.fft.rfft(absorbing[0]))
+    freq, spec = spectrum(absorbing, dt)
+    spec = np.abs(spec)
+    spec0 = spec[0]
     scale = spec0.max()
     for i, color in enumerate(colors):
-        spec = np.abs(np.fft.rfft(absorbing[i]))
-        axes[0, 1].plot(freq / 1e6, spec / scale, color=color, lw=1.4)
+        axes[0, 1].plot(freq / 1e6, spec[i] / scale, color=color, lw=1.4)
         if i:
             decay = np.exp(-alpha_np_m(freq) * (z_m[i] - z_m[0]))
             axes[0, 1].plot(freq / 1e6, spec0 * decay / scale, color=color, lw=1.0, ls="--")
@@ -106,12 +132,28 @@ def save_pulse(lossless, absorbing, dt, t):
 
     centroid = []
     for i in range(len(DEPTHS)):
-        weight = np.abs(np.fft.rfft(absorbing[i])) ** 2
+        weight = spec[i] ** 2
         centroid.append(np.sum(freq * weight) / np.sum(weight) / 1e6)
     axes[1, 1].plot(x_mm, centroid, "o-", color="C3")
     axes[1, 1].set_xlabel("distance from source (mm)")
     axes[1, 1].set_ylabel("spectral centroid (MHz)")
     axes[1, 1].set_title("centre frequency falls with depth")
+
+    # Span the last row so the dispersion curve stays readable on a narrow screen.
+    disp = fig.add_subplot(grid[2, :])
+    dz = (DEPTHS[-1] - DEPTHS[0]) * DX
+    freq_l, c_l = phase_velocity(lossless[0], lossless[-1], dt, dz)
+    freq_a, c_a = phase_velocity(absorbing[0], absorbing[-1], dt, dz)
+    band = np.isfinite(c_a)
+    disp.plot(freq_l / 1e6, c_l - C0, color="0.55", lw=1.4, label="lossless")
+    disp.plot(freq_a / 1e6, c_a - C0, color="C0", lw=1.6, label="absorbing")
+    disp.plot(freq_a[band] / 1e6, phase_speed(freq_a[band], Y) - C0, "k--", lw=1.2, label="Kramers–Kronig")
+    disp.axhline(0.0, color="0.75", lw=0.8, zorder=0)
+    disp.set_xlim(freq_a[band][0] / 1e6, freq_a[band][-1] / 1e6)
+    disp.set_xlabel("frequency (MHz)")
+    disp.set_ylabel(r"$c(f)-c_0$ (m/s)")
+    disp.set_title("dispersion curve: phase velocity vs frequency")
+    disp.legend(fontsize=8, frameon=False)
 
     out = HERE / "absorption_pulse.png"
     fig.savefig(out, dpi=120)
