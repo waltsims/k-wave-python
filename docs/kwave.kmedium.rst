@@ -23,7 +23,9 @@ the Kramers–Kronig phase speed is [1]_ (Eq. (16))
 
    \frac{1}{c(\omega)}=\frac{1}{c(\omega_0)}+\alpha_0\tan(\pi y/2)\,(\omega^{y-1}-\omega_0^{y-1}).
 
-:math:`c` rises with frequency. Eq. (18) of [1]_ is the same law with thermodynamic speed :math:`c_0`.
+For :math:`0<y<2` and :math:`y\neq 1`, :math:`c` rises with frequency.
+At :math:`y=2`, :math:`c` is constant. For :math:`2<y<3`, :math:`c` falls with frequency.
+Eq. (18) of [1]_ is the same law with thermodynamic speed :math:`c_0`.
 The solver uses ``medium.sound_speed`` as that :math:`c_0`.
 
 The pressure-density relation adds two fractional Laplacians [2]_ (Eqs. (2.4)–(2.6)), [1]_ (Eq. (32)),
