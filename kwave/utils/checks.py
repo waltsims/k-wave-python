@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, List
 import numpy as np
 import scipy
 import scipy.optimize
+from deprecated import deprecated
 
 from kwave.enums import AlphaMode
 
@@ -19,7 +20,10 @@ if TYPE_CHECKING:
 from .conversion import db2neper
 from .math import primefactors, sinc
 
+_deprecated_check = deprecated(version="0.8.0", reason="This function will be removed in v1.0.0.")
 
+
+@_deprecated_check
 def enforce_fields(dictionary, *fields):
     """
     Ensures that the given dictionary contains the specified fields.
@@ -37,6 +41,7 @@ def enforce_fields(dictionary, *fields):
         assert f in dictionary.keys(), [f"The field {f} must be defined in the given dictionary"]
 
 
+@_deprecated_check
 def enforce_fields_obj(obj, *fields):
     """
     Enforces that certain fields are not None in the given object.
@@ -54,6 +59,7 @@ def enforce_fields_obj(obj, *fields):
         assert getattr(obj, f) is not None, f"The field {f} must be not None in the given object"
 
 
+@_deprecated_check
 def check_field_names(dictionary, *fields):
     """
     This method checks if the keys of the given dictionary are valid fields.
@@ -71,6 +77,7 @@ def check_field_names(dictionary, *fields):
         assert k in fields, f"The field {k} is not a valid field for the given dictionary"
 
 
+@_deprecated_check
 def check_str_eq(value, target: str) -> bool:
     """
     This method checks whether the given value is a string and is equal to the target string.
@@ -88,6 +95,7 @@ def check_str_eq(value, target: str) -> bool:
     return isinstance(value, str) and value == target
 
 
+@_deprecated_check
 def check_str_in(value, target: List[str]) -> bool:
     """
     Check if value is in the given list only if the value is string.
@@ -188,6 +196,7 @@ def warn_alpha_power_near_unity_cpp(medium) -> None:
         )
 
 
+@_deprecated_check
 def is_unix() -> bool:
     """
     Check whether the current platform is a Unix-like system.
@@ -310,6 +319,7 @@ def check_stability(kgrid: "kWaveGrid", medium: "kWaveMedium") -> float:
     return dt_stability_limit
 
 
+@_deprecated_check
 def check_factors(min_number: int, max_number: int) -> None:
     """
     Return the maximum prime factor for a range of numbers.
@@ -339,6 +349,7 @@ def check_factors(min_number: int, max_number: int) -> None:
                 logging.log(logging.INFO, n)
 
 
+@_deprecated_check
 def check_divisible(number: float, divider: float) -> bool:
     """
     Checks whether number is divisible by divider without any remainder

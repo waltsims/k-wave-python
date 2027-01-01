@@ -315,6 +315,8 @@ The v0.6.2 ship used the **bundle** approach for Windows OMP (DLLs alongside the
 - `kwave/kWaveSimulation.py`
 - `kwave/kWaveSimulation_helper/` (entire directory)
 - `kwave/solvers/base.py`, `cpp.py`, `native.py`, `kwave_adapter.py`
+- Unused helpers in `kwave/utils/checks.py` (deprecated in v0.8.0, [#861](https://github.com/waltsims/k-wave-python/issues/861)):
+  `enforce_fields`, `enforce_fields_obj`, `check_field_names`, `check_str_eq`, `check_str_in`, `is_unix`, `check_factors`, `check_divisible`.
 
 **Keep simplified:**
 - `kwave/kspaceFirstOrder.py` (~200 lines)
