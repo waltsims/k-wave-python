@@ -188,7 +188,7 @@ def make_cart_bowl(
 
     # check for infinite radius of curvature, and call makeCartDisc instead
     if np.isinf(radius):
-        return make_cart_disc(bowl_pos, diameter / 2, focus_pos, num_points, plot_bowl)
+        return np.reshape(make_cart_disc(bowl_pos, diameter / 2, focus_pos, num_points, plot_bowl), (3, -1))
 
     # compute arc angle from chord (ref: https://en.wikipedia.org/wiki/Chord_(geometry))
     varphi_max = np.arcsin(diameter / (2 * radius))

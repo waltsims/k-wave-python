@@ -7,12 +7,13 @@ POS = np.array([0.0, 0.0, 0.0])
 FOCUS = np.array([0.0, 0.0, 1.0])
 
 
-@pytest.mark.parametrize("num_points", [20, 50])
+@pytest.mark.parametrize("num_points", [2, 20, 50])
 def test_make_cart_bowl_infinite_radius_matches_disc(num_points):
     diameter = 0.02
     bowl = make_cart_bowl(POS, np.inf, diameter, FOCUS, num_points)
     disc = make_cart_disc(POS, diameter / 2, FOCUS, num_points)
-    assert np.array_equal(bowl, disc)
+    assert bowl.ndim == 2
+    assert np.array_equal(bowl, np.reshape(disc, (3, -1)))
 
 
 @pytest.mark.parametrize("focus_pos", [POS, POS + 1e-12])
