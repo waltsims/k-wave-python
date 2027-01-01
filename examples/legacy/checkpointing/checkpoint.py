@@ -1,4 +1,3 @@
-from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
