@@ -8,6 +8,10 @@ that leaves the right-hand edge therefore re-enters from the left
 unbounded tissue domain should not echo from the opposite side of the
 array.
 
+The disc in the figure below is an initial pressure, so the outgoing
+waves leave the source in every direction; see
+:ref:`source-both-ways`.
+
 The perfectly matched layer (PML) is a thin anisotropic absorbing strip
 at each edge. The acoustic density is split into Cartesian components,
 and only the component travelling normal to a strip is damped there. An

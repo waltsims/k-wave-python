@@ -69,10 +69,24 @@ zero-pads it to the simulation length.
 Velocity sources
 ----------------
 
-``ux``, ``uy``, ``uz`` with ``u_mask`` inject particle velocity. A single
-velocity component is a dipole; pressure sources are monopoles. Use
+``ux``, ``uy``, ``uz`` with ``u_mask`` inject particle velocity. Use
 velocity when you are modelling a moving surface rather than a volume
 injection. See :ghfile:`examples/tvsp_homogeneous_medium_dipole.py`.
+
+.. _source-both-ways:
+
+Why a pulse travels both ways
+-----------------------------
+
+A pressure source, whether ``p0`` or additive ``p``, has no preferred
+direction [1]_ (Sec. 2.2). In 1-D an initial pressure with the medium at
+rest splits into two half-amplitude pulses travelling opposite ways
+(d'Alembert). In 2-D and 3-D the same source radiates as a ring or a
+sphere. A point velocity source is a dipole: it has a direction, and
+still sends waves both ways [1]_ (Sec. 2.2, Sec. 3.4). For a one-way
+wave, drive two pressure points delayed by the travel time between them
+so the backward pulses cancel. A line of ``ux`` is the usual transducer
+drive; it launches along its normal and still radiates to both sides.
 
 Additive vs Dirichlet
 ---------------------
@@ -100,5 +114,9 @@ limit, aliases. Two cheap protections:
   (a multi-row ``source.p`` raises ``TypeError``)
 
 See :ghfile:`examples/na_filtering_part_3.py`.
+
+.. [1] B. Treeby, B. T. Cox, J. Jaros, *k-Wave User Manual*, v1.1 (2016),
+   Sec. 2.2 and Sec. 3.4.
+   https://www.k-wave.org/manual/k-wave_user_manual_1.1.pdf
 
 Next: :doc:`sensor_overview`.

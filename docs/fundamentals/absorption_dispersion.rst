@@ -16,7 +16,9 @@ Np (rad/s)\ :sup:`-y` m\ :sup:`-1`.
 
 A short broadband pulse makes the law visible. High frequencies die
 first, so the pulse shrinks, broadens, and its centre frequency walks
-down as it travels.
+down as it travels. The 1-D pressure source sends pulses both ways; the
+sensors sit on one side and record the forward-going pulse
+(:ref:`source-both-ways`).
 
 .. only:: html
 
