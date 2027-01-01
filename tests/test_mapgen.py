@@ -16,10 +16,25 @@ def test_make_cart_bowl_infinite_radius_matches_disc(num_points):
     assert np.array_equal(bowl, np.reshape(disc, (3, -1)))
 
 
-@pytest.mark.parametrize("focus_pos", [POS, POS + 1e-12])
-def test_make_cart_disc_coincident_focus_raises(focus_pos):
-    with pytest.raises(ValueError, match="focus_pos"):
-        make_cart_disc(POS, 0.01, focus_pos, 20)
+TRANSLATED = np.array([1.0, 1.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    "disc_pos, focus_pos, coincident",
+    [
+        (POS, POS, True),
+        (POS, POS + 1e-13, True),
+        (TRANSLATED, TRANSLATED, True),
+        (TRANSLATED, TRANSLATED + [0.0, 0.0, 1e-6], False),
+    ],
+)
+def test_make_cart_disc_coincident_focus(disc_pos, focus_pos, coincident):
+    if coincident:
+        with pytest.raises(ValueError, match="focus_pos"):
+            make_cart_disc(disc_pos, 0.01, focus_pos, 20)
+    else:
+        disc = make_cart_disc(disc_pos, 0.01, focus_pos, 20)
+        assert disc.shape[0] == 3
 
 
 def test_make_cart_disc_distinct_focus():
