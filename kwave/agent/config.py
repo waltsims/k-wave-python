@@ -72,7 +72,8 @@ def parse_number(value, field, minimum=0, strict=True):
 
 
 def _file_digest(path):
-    for attempt in range(50):
+    attempt = 0
+    while True:
         try:
             digest = hashlib.sha256()
             with path.open("rb") as stream:
@@ -80,7 +81,8 @@ def _file_digest(path):
                     digest.update(chunk)
             return digest.hexdigest()
         except PermissionError:
-            if attempt == 49:
+            attempt += 1
+            if attempt == 50:
                 raise
             time.sleep(0.01)
 
