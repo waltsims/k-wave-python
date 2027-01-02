@@ -67,7 +67,15 @@ extlinks = {
 
 source_suffix = [".rst", ".md"]
 templates_path = ["_templates"]
-exclude_patterns = ["README.md", "_build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = [
+    "README.md",
+    "porting-plan.md",
+    "kwave.reconstruction.converter.rst",
+    "kwave.reconstruction.shifted_transform.rst",
+    "_build",
+    "Thumbs.db",
+    ".DS_Store",
+]
 
 language = "en"
 
@@ -81,6 +89,7 @@ html_theme_options = {
 }
 
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 
 # -- Options for todo extension ----------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/extensions/todo.html#configuration

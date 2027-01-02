@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from PIL import Image
+from figure_helpers import grab_rgb, save_gif
 
 from kwave.data import Vector
 from kwave.kgrid import kWaveGrid
@@ -70,22 +70,6 @@ def show_frame(images, clock, fields, step, dt):
     clock.set_text(f"t = {step * dt * 1e6:.1f} µs")
 
 
-def grab_rgb(fig):
-    fig.canvas.draw()
-    return Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy())
-
-
-def save_gif(frames, path):
-    """Quantize every frame to one 256-colour palette built from the whole clip."""
-    width, height = frames[0].size
-    sheet = Image.new("RGB", (width, height * len(frames)))
-    for i, frame in enumerate(frames):
-        sheet.paste(frame, (0, i * height))
-    palette = sheet.quantize(colors=256, method=Image.Quantize.MEDIANCUT)
-    indexed = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
-    indexed[0].save(path, save_all=True, append_images=indexed[1:], duration=int(1000 / FPS), loop=0, optimize=True)
-
-
 def save_profile(dt):
     x_mm = (np.arange(N) + 0.5) * DX * 1e3
     fig, ax = plt.subplots(figsize=(4.6, 3.3), constrained_layout=True)
@@ -110,7 +94,7 @@ def save_gif_and_late(fields, dt):
         show_frame(images, clock, fields, int(step), dt)
         frames.append(grab_rgb(fig))
     gif = HERE / "pml.gif"
-    save_gif(frames, gif)
+    save_gif(frames, gif, FPS)
     # Reflection is clearest after the outgoing wave has met the layer and returned.
     late_step = int(steps[np.argmin(np.abs(steps * dt - 8.9e-6))])
     show_frame(images, clock, fields, late_step, dt)

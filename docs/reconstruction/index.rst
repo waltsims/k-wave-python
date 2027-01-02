@@ -1,19 +1,17 @@
 Reconstruction
-=============
+==============
 
-This module provides functionality for reconstructing acoustic fields from recorded sensor data.
+This section documents reconstruction helpers. Time-reversal currently
+still calls the legacy simulation functions; see the
+:doc:`../migration/index`.
 
 .. toctree::
    :maxdepth: 2
 
    time_reversal
-   beamform
-   converter
-   shifted_transform
-   tools
 
-Migration Notes
--------------
+Forward photoacoustic examples that record the data an FFT inversion
+would need:
 
-The time reversal reconstruction functionality has been moved to the :class:`TimeReversal` class.
-See :doc:`time_reversal` for migration guidelines and examples. 
+* :ghfile:`examples/pr_2D_FFT_line_sensor.py`
+* :ghfile:`examples/pr_3D_FFT_planar_sensor.py`

@@ -1,0 +1,10 @@
+figure figcaption,
+figure .caption-text {
+  color: var(--color-foreground-secondary);
+  font-size: 0.9em;
+}
+figure figcaption {
+  font-style: italic;
+  border-left: 2px solid var(--color-background-border);
+  padding-left: 0.6em;
+}
