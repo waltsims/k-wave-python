@@ -60,9 +60,14 @@ class SimulationExecutionOptions:
         self.checkpoint_timesteps = checkpoint_timesteps
         self.checkpoint_file = checkpoint_file
 
-        if self.checkpoint_file is not None:
-            if self.checkpoint_interval is None and self.checkpoint_timesteps is None:
-                raise ValueError("One of checkpoint_interval or checkpoint_timesteps must be set when checkpoint_file is set.")
+        self.validate()
+
+    def validate(self):
+        has_trigger = self.checkpoint_interval is not None or self.checkpoint_timesteps is not None
+        if self.checkpoint_interval is not None and self.checkpoint_timesteps is not None:
+            raise ValueError("Set only one of checkpoint_interval or checkpoint_timesteps.")
+        if (self.checkpoint_file is not None) != has_trigger:
+            raise ValueError("checkpoint_file needs checkpoint_interval or checkpoint_timesteps, and vice versa.")
 
     @property
     def num_threads_explicit(self) -> bool:
@@ -213,8 +218,8 @@ class SimulationExecutionOptions:
     @checkpoint_interval.setter
     def checkpoint_interval(self, value: Optional[int]):
         if value is not None:
-            if not isinstance(value, int) or value < 0:
-                raise ValueError("Checkpoint interval must be a positive integer")
+            if not isinstance(value, int) or value <= 0:
+                raise ValueError("Checkpoint interval must be a positive integer in seconds")
         self._checkpoint_interval = value
 
     @property

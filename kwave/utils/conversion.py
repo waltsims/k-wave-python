@@ -5,11 +5,12 @@ from typing import Any
 import numpy as np
 from beartype import beartype as typechecker
 from beartype.typing import Tuple, Union
-from jaxtyping import Float, Num, Real
+from jaxtyping import Float, Real
 from numpy import ndarray
 
 import kwave.utils.typing as kt
 from kwave.kgrid import kWaveGrid
+from kwave.utils.math import find_closest
 from kwave.utils.matlab import matlab_mask
 from kwave.utils.matrix import sort_rows
 
@@ -440,7 +441,8 @@ def tol_star(
     ks = subs0[2].copy() if kgrid_dim > 2 else []
 
     # returns python index value (0 start) not MATLAB index (1 start)
-    x_closest, x_closest_ind = find_closest(kgrid.x_vec, point[0])
+    x_closest, x_closest_ind = find_closest(np.asarray(kgrid.x_vec), point[0])
+    x_closest_ind = x_closest_ind[0]
 
     if np.abs(x_closest - point[0]) < ongrid_threshold:
         if kgrid_dim > 1:
@@ -450,7 +452,8 @@ def tol_star(
         is_ = is_[is_ == 0]
 
     if kgrid_dim > 1:
-        y_closest, y_closest_ind = find_closest(kgrid.y_vec, point[1])
+        y_closest, y_closest_ind = find_closest(np.asarray(kgrid.y_vec), point[1])
+        y_closest_ind = y_closest_ind[0]
         if np.abs(y_closest - point[1]) < ongrid_threshold:
             is_ = is_[js == 0]
             if kgrid_dim > 2:
@@ -458,7 +461,8 @@ def tol_star(
             js = js[js == 0]
 
     if kgrid_dim > 2:
-        z_closest, z_closest_ind = find_closest(kgrid.z_vec, point[2])
+        z_closest, z_closest_ind = find_closest(np.asarray(kgrid.z_vec), point[2])
+        z_closest_ind = z_closest_ind[0]
         if np.abs(z_closest - point[2]) < ongrid_threshold:
             is_ = is_[ks == 0]
             js = js[ks == 0]
@@ -494,13 +498,6 @@ def tol_star(
 
     # TODO: in current form linear indexing matches MATLAB, but might break in 0 indexed python
     return lin_ind, np.array(is_) - 1, np.array(js) - 1, np.array(ks) - 1  # -1 for mapping from Matlab indexing to Python indexing
-
-
-@typechecker
-def find_closest(array: ndarray, value: Num[kt.ScalarLike, ""]):
-    array = np.asarray(array)
-    idx = (np.abs(array - value)).argmin()
-    return array[idx], idx
 
 
 def create_index_at_dim(ndim: int, dim: int, index_value: Any) -> tuple:

@@ -1,6 +1,6 @@
 # k-wave-python
 
-[![Support](https://img.shields.io/discord/1234942672418897960?style=flat&logo=discord)](https://discord.gg/your-invite-code)
+[![Support](https://img.shields.io/discord/1234942672418897960?style=flat&logo=discord)](https://discord.gg/Yq5Qj6D9vN)
 [![Documentation Status](https://readthedocs.org/projects/k-wave-python/badge/?version=latest)](https://k-wave-python.readthedocs.io/en/latest/?badge=latest)
 [![codecov](https://codecov.io/gh/waltsims/k-wave-python/graph/badge.svg?token=6ofwtPiDNG)](https://codecov.io/gh/waltsims/k-wave-python)
 
@@ -57,7 +57,7 @@ pip install k-wave-python
 
 ### Older GPUs (Maxwell, Pascal, Volta)
 
-The `backend="cpp"` binaries shipped in v0.6.3+ require compute capability 7.5 (Turing) or newer. CUDA Toolkit 13.0 removed offline-compilation support for older architectures, so the following hardware is not covered by the bundled binaries:
+The `backend="cpp"` binaries shipped in v0.7.0 (and the superseded `v0.6.3rc1`) require compute capability 7.5 (Turing) or newer. CUDA Toolkit 13.0 removed offline-compilation support for older architectures, so the following hardware is not covered by the bundled binaries:
 
 - **Maxwell** (GTX 9xx, Titan X Maxwell, Tesla M-series, Jetson Nano)
 - **Pascal** (GTX 10xx, P100, P40, Titan X(p)/Xp, Jetson TX2)

@@ -9,6 +9,8 @@ from kwave.utils.math import (
     Rx,
     Ry,
     Rz,
+    _compute_direction,
+    compute_linear_transform,
     fourier_shift,
     get_affine_matrix,
     make_affine,
@@ -158,3 +160,33 @@ def test_phase_shift_interpolate():
     # correlation between the signals is high
     correlation = np.corrcoef(signal, shifted)[0, 1]
     assert abs(correlation) > 0.9  # Strong correlation should exist
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ((1.0, 2.0, 3.0), (1.0, 2.0, 4.0)),
+        (np.array([0.0, 0.0, 0.0]), np.array([1.0, 0.0, 0.0])),
+    ],
+)
+def test_compute_direction_accepts_sequences(start, end):
+    direction, magnitude = _compute_direction(start, end)
+    expected = np.asarray(end, dtype=float) - np.asarray(start, dtype=float)
+    assert magnitude == pytest.approx(np.linalg.norm(expected))
+    assert np.allclose(direction, expected / magnitude)
+
+
+@pytest.mark.parametrize(
+    "pos1, pos2, offset",
+    [
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], None),
+        ((1.0, 2.0, 3.0), (1.0, 2.0, 4.0), 0.5),
+        (np.array([0.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), 0.25),
+    ],
+)
+def test_compute_linear_transform_accepts_sequences(pos1, pos2, offset):
+    rot, shift = compute_linear_transform(pos1, pos2, offset)
+    rot_arr, shift_arr = compute_linear_transform(np.asarray(pos1, dtype=float), np.asarray(pos2, dtype=float), offset)
+    assert np.allclose(rot, rot_arr)
+    assert np.allclose(shift, shift_arr)

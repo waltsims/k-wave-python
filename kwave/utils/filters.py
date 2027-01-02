@@ -433,6 +433,30 @@ def filter_time_series(
     return filtered_signal
 
 
+def _kaiser_beta(stop_band_atten):
+    """Kaiser window shape from stop-band attenuation in dB."""
+    if stop_band_atten > 50:
+        return 0.1102 * (stop_band_atten - 8.7)
+    if stop_band_atten >= 21:
+        return 0.5842 * (stop_band_atten - 21) ** 0.4 + 0.07886 * (stop_band_atten - 21)
+    return 0
+
+
+def _kaiser_sinc_fir(normalised_cutoff, length, stop_band_atten, high_pass):
+    """Kaiser-windowed sinc FIR. High-pass taps are the low-pass kernel modulated by (-1)^n."""
+    n = np.arange(-length / 2, length / 2)
+    impulse = 2 * normalised_cutoff * sinc(2 * np.pi * normalised_cutoff * n)
+    beta = _kaiser_beta(stop_band_atten)
+    m = np.arange(0, length)
+    window = np.real(scipy.special.iv(0, np.pi * beta * np.sqrt(1 - (2 * m / length - 1) ** 2))) / np.real(
+        scipy.special.iv(0, np.pi * beta)
+    )
+    taps = window * impulse
+    if high_pass:
+        taps = (-1.0) ** np.arange(1, length + 1) * taps
+    return taps
+
+
 def apply_filter(
     signal: np.ndarray,
     fs: float,
@@ -459,20 +483,14 @@ def apply_filter(
         The filtered signal.
 
     """
-
-    # for a bandpass filter, use applyFilter recursively
     if filter_type == "BandPass":
         assert isinstance(cutoff_f, list), "List of two frequencies required as for filter type 'BandPass'"
         assert len(cutoff_f) == 2, "List of two frequencies required as for filter type 'BandPass'"
-
-        # apply the low pass filter
-        func_filt_lp = apply_filter(
+        low_passed = apply_filter(
             signal, fs, cutoff_f[1], "LowPass", stop_band_atten=stop_band_atten, transition_width=transition_width, zero_phase=zero_phase
         )
-
-        # apply the high pass filter
-        filtered_signal = apply_filter(
-            func_filt_lp,
+        return apply_filter(
+            low_passed,
             fs,
             cutoff_f[0],
             "HighPass",
@@ -481,69 +499,29 @@ def apply_filter(
             zero_phase=zero_phase,
         )
 
+    if filter_type == "LowPass":
+        high_pass = False
+    elif filter_type == "HighPass":
+        high_pass = True
+        cutoff_f = fs / 2 - cutoff_f
     else:
-        # check filter type
-        if filter_type == "LowPass":
-            high_pass = False
-        elif filter_type == "HighPass":
-            high_pass = True
-            cutoff_f = fs / 2 - cutoff_f
-        else:
-            raise ValueError(f'Unknown filter type {filter_type}. Options are "LowPass, HighPass, BandPass"')
+        raise ValueError(f'Unknown filter type {filter_type}. Options are "LowPass, HighPass, BandPass"')
 
-        # make sure input is the correct way around
-        m, n = signal.shape
-        if m > n:
-            signal = signal.T
+    if signal.shape[0] > signal.shape[1]:
+        signal = signal.T
 
-        # correct the stopband attenuation if a zero phase filter is being used
-        if zero_phase:
-            stop_band_atten = stop_band_atten / 2
+    # A forward-backward cascade applies the magnitude response twice, so each pass uses half the attenuation.
+    if zero_phase:
+        stop_band_atten = stop_band_atten / 2
 
-        # decide the filter order
-        N = np.ceil((stop_band_atten - 7.95) / (2.285 * (transition_width * np.pi)))
-        N = int(N)
+    length = int(np.ceil((stop_band_atten - 7.95) / (2.285 * (transition_width * np.pi))))
+    taps = _kaiser_sinc_fir(cutoff_f / fs, length, stop_band_atten, high_pass)
 
-        # construct impulse response of ideal bandpass filter h(n), a sinc function
-        fc = cutoff_f / fs  # normalised cut-off
-        n = np.arange(-N / 2, N / 2)
-        h = 2 * fc * sinc(2 * np.pi * fc * n)
-
-        # if no window is given, use a Kaiser window
-        # TODO: there is no window argument
-        if "w" not in locals():
-            # compute Kaiser window parameter beta
-            if stop_band_atten > 50:
-                beta = 0.1102 * (stop_band_atten - 8.7)
-            elif stop_band_atten >= 21:
-                beta = 0.5842 * (stop_band_atten - 21) ** 0.4 + 0.07886 * (stop_band_atten - 21)
-            else:
-                beta = 0
-
-            # construct the Kaiser smoothing window w(n)
-            m = np.arange(0, N)
-            w = np.real(scipy.special.iv(0, np.pi * beta * np.sqrt(1 - (2 * m / N - 1) ** 2))) / np.real(scipy.special.iv(0, np.pi * beta))
-
-        # window the ideal impulse response with Kaiser window to obtain the FIR filter coefficients hw(n)
-        hw = w * h
-
-        # modify to make a high_pass filter
-        if high_pass:
-            hw = (-1 * np.ones((1, len(hw))) ** (np.arange(1, len(hw) + 1))) * hw
-
-        # add some zeros to allow the reverse (zero phase) filtering room to work
-        L = signal.size  # length of original input signal
-        filtered_signal = np.hstack([np.zeros((1, N)), signal]).squeeze()
-
-        # apply the filter
-        filtered_signal = lfilter(hw.squeeze(), 1, filtered_signal)
-        if zero_phase:
-            filtered_signal = np.fliplr(lfilter(hw.squeeze(), 1, filtered_signal[np.arange(L + N, 1, -1)]))
-
-        # remove the part of the signal corresponding to the added zeros
-        filtered_signal = filtered_signal[N:]
-
-    return filtered_signal[np.newaxis]
+    # Leading zeros absorb the FIR startup transient and are stripped after filtering.
+    filtered = lfilter(taps.squeeze(), 1, np.hstack([np.zeros((1, length)), signal]).squeeze())
+    if zero_phase:
+        filtered = lfilter(taps.squeeze(), 1, filtered[::-1])[::-1]
+    return np.atleast_2d(filtered[length:])
 
 
 def smooth(a: np.ndarray, restore_max: Optional[bool] = False, window_type: Optional[str] = "Blackman") -> np.ndarray:

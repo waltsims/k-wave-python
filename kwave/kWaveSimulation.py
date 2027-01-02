@@ -30,6 +30,16 @@ from kwave.utils.matlab import matlab_find, matlab_mask
 from kwave.utils.matrix import num_dim2
 
 
+def cuboid_slices(corners, dim):
+    """MATLAB 1-based inclusive corners -> Python slices."""
+    c = np.asarray(corners, dtype=int)
+    if dim == 1:
+        return (slice(c[0] - 1, c[1]),)
+    if dim == 2:
+        return slice(c[0] - 1, c[2]), slice(c[1] - 1, c[3])
+    return slice(c[0] - 1, c[3]), slice(c[1] - 1, c[4]), slice(c[2] - 1, c[5])
+
+
 @dataclass
 class kWaveSimulation(object):
     def __init__(
@@ -50,10 +60,7 @@ class kWaveSimulation(object):
         #: Whether time reversal simulation is enabled
 
         # check if the sensor mask is defined as a list of cuboid corners
-        if self.sensor.mask is not None and self.sensor.mask.shape[0] == (2 * self.kgrid.dim):
-            self.userarg_cuboid_corners = True
-        else:
-            self.userarg_cuboid_corners = False
+        self.userarg_cuboid_corners = self._is_cuboid_corners_mask(self.kgrid.dim)
 
         # check if performing time reversal, and replace inputs to explicitly use a
         # source with a dirichlet boundary condition
@@ -239,9 +246,6 @@ class kWaveSimulation(object):
         Returns:
             Whether the sensor.mask is a list of cuboid corners
         """
-        if self.sensor is not None and not isinstance(self.sensor, NotATransducer):
-            if not self.blank_sensor and self.sensor.mask.shape[0] == 2 * self.kgrid.dim:
-                return True
         return self.userarg_cuboid_corners
 
     ##############
@@ -738,19 +742,7 @@ class kWaveSimulation(object):
                         self.sensor.mask = np.zeros_like(self.kgrid.k, dtype=bool)
                         cuboid_corners_list = self.record.cuboid_corners_list
                         for cuboid_index in range(cuboid_corners_list.shape[1]):
-                            if self.kgrid.dim == 1:
-                                self.sensor.mask[cuboid_corners_list[0, cuboid_index] : cuboid_corners_list[1, cuboid_index]] = 1
-                            if self.kgrid.dim == 2:
-                                self.sensor.mask[
-                                    cuboid_corners_list[0, cuboid_index] : cuboid_corners_list[2, cuboid_index],
-                                    cuboid_corners_list[1, cuboid_index] : cuboid_corners_list[3, cuboid_index],
-                                ] = 1
-                            if self.kgrid.dim == 3:
-                                self.sensor.mask[
-                                    cuboid_corners_list[0, cuboid_index] : cuboid_corners_list[3, cuboid_index],
-                                    cuboid_corners_list[1, cuboid_index] : cuboid_corners_list[4, cuboid_index],
-                                    cuboid_corners_list[2, cuboid_index] : cuboid_corners_list[5, cuboid_index],
-                                ] = 1
+                            self.sensor.mask[cuboid_slices(cuboid_corners_list[:, cuboid_index], self.kgrid.dim)] = 1
                     else:
                         # check the Cartesian sensor mask is the correct size
                         # (1 x N, 2 x N, 3 x N)
@@ -796,17 +788,6 @@ class kWaveSimulation(object):
                         # the order of the binary sensor_mask
                         if self.time_rev:
                             raise NotImplementedError
-                            """
-                            # append the reordering data
-                            new_col_pos = length(sensor.time_reversal_boundary_data(1, :)) + 1;
-                            sensor.time_reversal_boundary_data(:, new_col_pos) = order_index;
-        
-                            # reorder p0 based on the order_index
-                            sensor.time_reversal_boundary_data = sort_rows(sensor.time_reversal_boundary_data, new_col_pos);
-        
-                            # remove the reordering data
-                            sensor.time_reversal_boundary_data = sensor.time_reversal_boundary_data(:, 1:new_col_pos - 1);
-                            """
             else:
                 # set transducer sensor flag
                 self.transducer_sensor = True
@@ -872,7 +853,7 @@ class kWaveSimulation(object):
                         ['p0', 'sxx', 'syy', 'szz', 'sxy', 'sxz', 'syz', 's_mask', 's_mode', 'ux', 'uy', 'uz', 'u_mask', 'u_mode']
             """
 
-            self.source.validate(self.kgrid)
+            self.source.validate(self.kgrid, self.medium)
 
             # check for a time varying pressure source input
             if self.source.p is not None:
@@ -932,27 +913,7 @@ class kWaveSimulation(object):
 
             # check for time varying stress source input and set source flag
             if any([(getattr(self.source, k) is not None) for k in ["sxx", "syy", "szz", "sxy", "sxz", "syz", "s_mask"]]):
-                # create an indexing variable corresponding to the location of all
-                # the source elements
                 raise NotImplementedError
-                "s_source_pos_index = find(source.s_mask != 0);"
-
-                # check if the mask is binary or labelled
-                "s_unique = unique(source.s_mask);"
-
-                # create a second indexing variable
-                if eng.eval("numel(s_unique) <= 2 && sum(s_unique) == 1"):  # noqa: F821
-                    # set signal index to all elements
-                    eng.workspace["s_source_sig_index"] = ":"  # noqa: F821
-
-                else:
-                    # set signal index to the labels (this allows one input signal
-                    # to be used for each source label)
-                    s_source_sig_index = source.s_mask(source.s_mask != 0)  # noqa
-
-                f"s_source_pos_index = {self.index_data_type}(s_source_pos_index);"
-                if self.source_s_labelled:
-                    f"s_source_sig_index = {self.index_data_type}(s_source_sig_index);"
 
         else:
             # ----------------------
@@ -1144,7 +1105,7 @@ class kWaveSimulation(object):
             (k_dim == 1 and (pml_size.x * 2 > self.kgrid.Nx))
             or (k_dim == 2 and not is_axisymmetric and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y * 2 > kgrid_N[1])))
             or (k_dim == 2 and is_axisymmetric and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y > kgrid_N[1])))
-            or (k_dim == 3 and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.x * 2 > kgrid_N[1]) or (pml_size.z * 2 > kgrid_N[2])))
+            or (k_dim == 3 and ((pml_size.x * 2 > kgrid_N[0]) or (pml_size.y * 2 > kgrid_N[1]) or (pml_size.z * 2 > kgrid_N[2])))
         ):
             raise ValueError("The size of the PML must be smaller than the size of the grid.")
 
@@ -1333,26 +1294,9 @@ class kWaveSimulation(object):
                     for cuboid_index in range(self.record.cuboid_corners_list.shape[1]):
                         # create empty binary mask
                         temp_mask = np.zeros_like(self.kgrid.k, dtype=bool)
-
-                        if self.kgrid.dim == 1:
-                            self.sensor.mask[
-                                self.record.cuboid_corners_list[0, cuboid_index] : self.record.cuboid_corners_list[1, cuboid_index]
-                            ] = 1
-                        if self.kgrid.dim == 2:
-                            self.sensor.mask[
-                                self.record.cuboid_corners_list[0, cuboid_index] : self.record.cuboid_corners_list[2, cuboid_index],
-                                self.record.cuboid_corners_list[1, cuboid_index] : self.record.cuboid_corners_list[3, cuboid_index],
-                            ] = 1
-                        if self.kgrid.dim == 3:
-                            self.sensor.mask[
-                                self.record.cuboid_corners_list[0, cuboid_index] : self.record.cuboid_corners_list[3, cuboid_index],
-                                self.record.cuboid_corners_list[1, cuboid_index] : self.record.cuboid_corners_list[4, cuboid_index],
-                                self.record.cuboid_corners_list[2, cuboid_index] : self.record.cuboid_corners_list[5, cuboid_index],
-                            ] = 1
-
-                        # extract mask indices
+                        temp_mask[cuboid_slices(self.record.cuboid_corners_list[:, cuboid_index], self.kgrid.dim)] = 1
                         self.sensor_mask_index.append(matlab_find(temp_mask))
-                    self.sensor_mask_index = np.array(self.sensor_mask_index)
+                    self.sensor_mask_index = np.vstack(self.sensor_mask_index)
 
                     # cleanup unused variables
                     del temp_mask
@@ -1525,8 +1469,9 @@ class kWaveSimulation(object):
         Returns:
             bool: True if the sensor mask is defined as cuboid corners
         """
-        if kgrid_dim == 2:
-            return self.sensor.mask.shape[0] == 4  # [x1, y1, x2, y2]
-        elif kgrid_dim == 3:
-            return self.sensor.mask.shape[0] == 6  # [x1, y1, z1, x2, y2, z2]
-        return False  # Not valid for 1D or other dimensions
+        if self.sensor is None or isinstance(self.sensor, NotATransducer) or self.sensor.mask is None:
+            return False
+        mask = np.asarray(self.sensor.mask)
+        if mask.shape == self.kgrid.k.shape:
+            return False
+        return mask.ndim == 2 and mask.shape[0] == 2 * kgrid_dim
