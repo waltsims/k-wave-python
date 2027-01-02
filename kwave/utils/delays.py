@@ -131,4 +131,7 @@ def transmit_delays(
     else:
         delays = raw_delays - np.min(raw_delays, axis=1, keepdims=True)
 
+    if not np.all(np.isfinite(delays)):
+        raise ValueError("Computed transmit delays overflowed finite float64 bounds.")
+
     return delays[0] if single else delays

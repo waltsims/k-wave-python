@@ -156,6 +156,24 @@ def test_extreme_direction_magnitudes_and_overflow_guards():
         transmit_delays(centers, 1540.0, focus=[1e308, 0.0, 0.0])
 
 
+@pytest.mark.parametrize("common_offset", [False, True])
+def test_post_normalization_overflow_raises(common_offset):
+    with pytest.raises(ValueError, match="overflowed finite float64 bounds"):
+        transmit_delays(
+            [[-1e308, 0.0], [1e308, 0.0]],
+            1.0,
+            direction=[1.0, 0.0],
+            common_offset=common_offset,
+        )
+    with pytest.raises(ValueError, match="overflowed finite float64 bounds"):
+        transmit_delays(
+            [[-1.0, 0.0], [1.0, 0.0]],
+            1e-308,
+            direction=[1.0, 0.0],
+            common_offset=common_offset,
+        )
+
+
 def test_multi_transmit_per_row_and_common_offset():
     sound_speed = 1500.0
     y = np.linspace(-5e-3, 5e-3, 11)
