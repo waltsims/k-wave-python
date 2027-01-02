@@ -39,6 +39,7 @@ tests/reference_outputs
 *.mp4
 *.h5
 *.png
+docs/_figures/*.gif
 *.tar.gz
 *.whl
 *.asv

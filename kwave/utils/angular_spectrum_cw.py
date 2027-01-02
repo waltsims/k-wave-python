@@ -87,19 +87,12 @@ def angular_spectrum_cw(
     if data_cast == "double":
         data_cast = "off"
 
-    # create empty string to hold extra cast variable for use
-    # with the parallel computing toolbox
-    data_cast_prepend = ""
-
-    # replace PCT options with gpuArray
-    if data_cast == "gpuArray-single":
-        data_cast = "gpuArray"
-        data_cast_prepend = "single"
-    elif data_cast == "gpuArray-double":
-        data_cast = "gpuArray"
-
-    if data_cast == "gpuArray":
-        raise NotImplementedError("processing with GPU is not supported in the Python implementation of the kWave")
+    if data_cast == "single":
+        real_dtype = np.float32
+        complex_dtype = np.complex64
+    else:
+        real_dtype = np.float64
+        complex_dtype = np.complex128
 
     # check for structured medium input
     if isinstance(medium, dict):
@@ -177,43 +170,29 @@ def angular_spectrum_cw(
     k_vec = np.fft.ifftshift(k_vec)
 
     # compute wavenumber at driving frequency
-    k = 2 * np.pi * f0 / c0
+    k = real_dtype(2 * np.pi * f0 / c0)
+    if absorbing:
+        alpha_Np = real_dtype(alpha_Np)
 
     # create wavenumber grids
     ky, kx = np.meshgrid(k_vec, k_vec, indexing="ij")
-    kz = np.sqrt(k**2 - (kx**2 + ky**2).astype(complex))
+    kx = kx.astype(real_dtype, copy=False)
+    ky = ky.astype(real_dtype, copy=False)
+    z_pos = z_pos.astype(real_dtype, copy=False)
+    kz = np.sqrt((k**2 - (kx**2 + ky**2)).astype(complex_dtype))
 
     # precompute term for angular restriction
-    sqrt_kx2_ky2 = np.sqrt(kx**2 + ky**2)
+    sqrt_kx2_ky2 = np.sqrt(kx**2 + ky**2).astype(real_dtype, copy=False)
 
     # preallocate maximum pressure output
-    pressure = np.zeros((Nx, Ny, Nz), dtype=np.complex128)
+    pressure = np.zeros((Nx, Ny, Nz), dtype=complex_dtype)
     pressure[:, :, 0] = input_plane
 
     # compute forward Fourier transform of input plane
-    input_plane_fft = np.fft.fft2(input_plane, (fft_length, fft_length))
-
-    # =========================================================================
-    # DATA CASTING
-    # =========================================================================
+    input_plane_fft = np.fft.fft2(input_plane, (fft_length, fft_length)).astype(complex_dtype, copy=False)
 
     if data_cast != "off":
         logging.log(logging.INFO, f"  casting variables to {data_cast} type...")
-
-        # List of variables to cast
-        cast_variables = ["kz", "z_pos", "input_plane_fft", "pressure"]
-
-        # Additional variables used if absorbing
-        if absorbing:
-            cast_variables.extend(["alpha_Np", "k"])
-
-        # Additional variables used for angular restriction
-        if angular_restriction:
-            cast_variables.extend(["sqrt_kx2_ky2", "fft_length", "dx"])
-
-        # Loop through, and change data type
-        for var_name in cast_variables:
-            exec(f"{var_name} = {data_cast}({data_cast_prepend}({var_name}))")
 
     # =========================================================================
     # Z-LOOP
@@ -235,7 +214,7 @@ def angular_spectrum_cw(
 
         else:
             # compute spectral propagator (Eq. 6)
-            H = np.conj(np.exp(1j * z * kz))
+            H = np.conj(np.exp(complex_dtype(1j) * z * kz))
 
             # account for attenuation (Eq. 11)
             if absorbing:
@@ -285,8 +264,7 @@ def angular_spectrum_cw(
 
     # Cast output back to double precision
     if data_recast:
-        # Note: not exactly the same as Matlab implementation
-        pressure = float(pressure)
+        pressure = pressure.astype(np.complex128)
 
     # Update command line status
     logging.log(logging.INFO, f"Total computation time: {total_computation_time:.2f} seconds")

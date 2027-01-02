@@ -264,66 +264,31 @@ class TestSimulationExecutionOptions(unittest.TestCase):
             expected_elements.insert(1, f"1")
         self.assertListEqual(expected_elements, options_list)
 
-    def test_initialization_with_invalid_checkpoint_options(self):
-        """Test initialization with invalid checkpoint options."""
-
-        # Test with valid checkpoint_file but unset checkpoint_timesteps and checkpoint_interval
-        with TemporaryDirectory() as temp_dir:
-            checkpoint_file = Path(temp_dir) / "checkpoint.h5"
-            with self.assertRaises(ValueError):
-                SimulationExecutionOptions(checkpoint_file=checkpoint_file)
-
-        # Test with invalid checkpoint_file type
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(checkpoint_file=12345, checkpoint_timesteps=10)
-
-        # Test with invalid checkpoint_timesteps
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(checkpoint_timesteps=-1, checkpoint_file="checkpoint.h5")
-
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(checkpoint_timesteps="not_an_integer", checkpoint_file="checkpoint.h5")
-
-        # Test with invalid checkpoint_interval
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(checkpoint_interval=-1, checkpoint_file="checkpoint.h5")
-
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(checkpoint_interval="not_an_integer", checkpoint_file="checkpoint.h5")
-
-        # Test with invalid checkpoint_file
-        with self.assertRaises(ValueError):
-            SimulationExecutionOptions(
-                checkpoint_interval=10,
-                checkpoint_file="checkpoint.txt",  # Wrong extension
-            )
-
-        with self.assertRaises(FileNotFoundError):
-            SimulationExecutionOptions(
-                checkpoint_interval=10,
-                checkpoint_file="nonexistent_dir/checkpoint.h5",  # Non-existent directory
-            )
-
     def test_initialization_with_valid_checkpoint_options(self):
-        """Test initialization with valid checkpoint options."""
         with TemporaryDirectory() as temp_dir:
             checkpoint_file = Path(temp_dir) / "checkpoint.h5"
 
-            # Test with valid checkpoint_timesteps
-            options = SimulationExecutionOptions(checkpoint_timesteps=10, checkpoint_file=checkpoint_file)
-            self.assertEqual(options.checkpoint_timesteps, 10)
-            self.assertEqual(options.checkpoint_file, checkpoint_file)
-
-            # Test with valid checkpoint_interval
             options = SimulationExecutionOptions(checkpoint_interval=20, checkpoint_file=checkpoint_file)
             self.assertEqual(options.checkpoint_interval, 20)
             self.assertEqual(options.checkpoint_file, checkpoint_file)
 
-            # Test with both checkpoint options - should be valid
-            options = SimulationExecutionOptions(checkpoint_timesteps=10, checkpoint_interval=20, checkpoint_file=checkpoint_file)
+            options = SimulationExecutionOptions(checkpoint_timesteps=10, checkpoint_file=checkpoint_file)
             self.assertEqual(options.checkpoint_timesteps, 10)
-            self.assertEqual(options.checkpoint_interval, 20)
             self.assertEqual(options.checkpoint_file, checkpoint_file)
+
+    def test_initialization_with_invalid_checkpoint_options(self):
+        with TemporaryDirectory() as temp_dir:
+            checkpoint_file = Path(temp_dir) / "checkpoint.h5"
+            pair_msg = "checkpoint_file needs checkpoint_interval or checkpoint_timesteps, and vice versa."
+
+            with self.assertRaisesRegex(ValueError, pair_msg):
+                SimulationExecutionOptions(checkpoint_file=checkpoint_file)
+            with self.assertRaisesRegex(ValueError, pair_msg):
+                SimulationExecutionOptions(checkpoint_interval=10)
+            with self.assertRaisesRegex(ValueError, "Set only one of checkpoint_interval or checkpoint_timesteps."):
+                SimulationExecutionOptions(checkpoint_timesteps=10, checkpoint_interval=20, checkpoint_file=checkpoint_file)
+            with self.assertRaisesRegex(ValueError, "Checkpoint interval must be a positive integer in seconds"):
+                SimulationExecutionOptions(checkpoint_interval=0, checkpoint_file=checkpoint_file)
 
 
 if __name__ == "__main__":

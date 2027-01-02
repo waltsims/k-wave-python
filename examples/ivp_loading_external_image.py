@@ -30,7 +30,6 @@ from kwave.ksensor import kSensor
 from kwave.ksource import kSource
 from kwave.kspaceFirstOrder import kspaceFirstOrder
 from kwave.utils.io import load_image
-from kwave.utils.mapgen import make_cart_circle
 from kwave.utils.matrix import resize
 
 _IMAGE_FILENAME = "EXAMPLE_source_one.png"

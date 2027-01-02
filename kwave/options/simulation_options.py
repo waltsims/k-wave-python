@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from dataclasses import dataclass, field
 from enum import Enum
 from tempfile import gettempdir
@@ -47,10 +48,12 @@ class SimulationOptions(object):
     """
     Args:
         axisymmetric: Flag that indicates whether axisymmetric simulation is used
-        cart_interp: Interpolation mode used to extract the pressure when a Cartesian sensor mask is given.
-                     If set to 'nearest' and more than one Cartesian point maps to the same grid point,
-                     duplicated data points are discarded and sensor_data will be returned
-                     with less points than that specified by sensor.mask (default = 'linear').
+        cartesian_interp: Interpolation used to extract pressure for a Cartesian sensor mask.
+                     ``'linear'`` (default) interpolates between neighboring grid points.
+                     ``'nearest'`` snaps each point to the nearest grid node; if several Cartesian
+                     points map to the same node, duplicates are discarded and sensor_data is
+                     returned with fewer points than sensor.mask.
+                     ``cart_interp`` is a deprecated alias (removed in 1.0).
         pml_inside: put the PML inside the grid defined by the user
         pml_alpha: Absorption within the perfectly matched layer in Nepers per grid point (default = 2).
         save_to_disk: save the input data to a HDF5 file
@@ -70,7 +73,6 @@ class SimulationOptions(object):
                          the specified location in HDF5 format. The simulation then exits.
                          The saved variables can be used to run simulations using the C++ code.
         data_recast: recast the sensor data back to double precision
-        cartesian_interp: interpolation mode for Cartesian sensor mask
         hdf_compression_level: zip compression level for HDF5 input files
         data_cast: data cast
         pml_search_range: search range used when automatically determining PML size
@@ -85,7 +87,7 @@ class SimulationOptions(object):
     """
 
     simulation_type: SimulationType = SimulationType.FLUID
-    cart_interp: str = "linear"
+    cart_interp: Optional[str] = field(default=None, repr=False)
     pml_inside: bool = True
     pml_alpha: float = 2.0
     save_to_disk: bool = False
@@ -102,7 +104,7 @@ class SimulationOptions(object):
     use_finite_difference: bool = False
     stream_to_disk: bool = False
     data_recast: Optional[bool] = False
-    cartesian_interp: str = "linear"
+    cartesian_interp: Optional[str] = None
     hdf_compression_level: Optional[int] = None
     data_cast: str = "off"
     pml_search_range: List[int] = field(default_factory=lambda: [10, 40])
@@ -120,6 +122,21 @@ class SimulationOptions(object):
     pml_z_size: Optional[int] = None
 
     def __post_init__(self):
+        if self.cart_interp is not None:
+            warnings.warn(
+                "cart_interp is deprecated; use cartesian_interp instead. cart_interp will be removed in 1.0.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            if self.cartesian_interp is not None and self.cartesian_interp != self.cart_interp:
+                raise ValueError(
+                    f"cart_interp={self.cart_interp!r} conflicts with cartesian_interp={self.cartesian_interp!r}; "
+                    "pass only cartesian_interp."
+                )
+            self.cartesian_interp = self.cart_interp
+        if self.cartesian_interp is None:
+            self.cartesian_interp = "linear"
+        self.cart_interp = None
         assert self.cartesian_interp in [
             "linear",
             "nearest",
@@ -203,9 +220,6 @@ class SimulationOptions(object):
             elastic_code: Flag that indicates whether elastic simulation is used
             **kwargs: Dictionary that holds following optional simulation properties:
 
-                * cart_interp: Interpolation mode used to extract the pressure when a Cartesian sensor mask is given.
-                               If set to 'nearest', duplicated data points are discarded and sensor_data
-                               will be returned with fewer points than specified by sensor.mask (default = 'linear').
                 * create_log: Boolean controlling whether the command line output is saved using the diary function
                               with a date and time stamped filename (default = false).
                 * data_cast: String input of the data type that variables are cast to before computation.

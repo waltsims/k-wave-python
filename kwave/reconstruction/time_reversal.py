@@ -10,6 +10,7 @@ Example:
     >>> p0_recon = tr(kspaceFirstOrder2D, simulation_options, execution_options)
 """
 
+import warnings
 from typing import Any, Callable, Dict
 
 import numpy as np
@@ -18,12 +19,33 @@ from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
+from kwave.kspaceFirstOrder import kspaceFirstOrder
 from kwave.options import SimulationExecutionOptions, SimulationOptions
+
+
+def time_reversal(kgrid, medium, mask, sensor_data, compensation_factor=1.0, **run_kwargs):
+    """Reconstruct the initial pressure by replaying sensor traces backwards in time.
+
+    The lossless wave equation is time-reversible, so driving the recording mask as a
+    Dirichlet pressure source with the traces flipped in time re-creates p0. Use
+    compensation_factor=2 when the sensors cover only a half-plane or one side of the source.
+    """
+    if np.asarray(sensor_data).shape[-1] != kgrid.Nt:
+        raise ValueError(f"sensor_data has {np.asarray(sensor_data).shape[-1]} time samples but kgrid.Nt is {kgrid.Nt}")
+    source = kSource()
+    source.p_mask = mask
+    source.p = np.flip(np.asarray(sensor_data), axis=-1)
+    source.p_mode = "dirichlet"
+    sensor = kSensor(mask=mask, record=["p_final"])
+    p_final = kspaceFirstOrder(kgrid, medium, source, sensor, **run_kwargs)["p_final"]
+    return compensation_factor * np.asarray(p_final)
 
 
 class TimeReversal:
     """
     Time reversal reconstruction for photoacoustic imaging.
+
+    Deprecated: use time_reversal() with kspaceFirstOrder.
 
     This class handles time reversal reconstruction of initial pressure distribution
     from sensor data. It supports both 2D and 3D simulations and automatically
@@ -59,6 +81,7 @@ class TimeReversal:
         Raises:
             ValueError: If inputs are invalid for time reversal
         """
+        warnings.warn("TimeReversal is deprecated. Use time_reversal() with kspaceFirstOrder.", DeprecationWarning, stacklevel=2)
         self.kgrid = kgrid
         self.medium = medium
         self.sensor = sensor
