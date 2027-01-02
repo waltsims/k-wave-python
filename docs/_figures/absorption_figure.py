@@ -57,18 +57,38 @@ def spectrum(traces, dt):
     return freq, np.fft.rfft(traces, axis=-1)
 
 
-def phase_velocity(near, far, dt, dz, floor=0.05):
-    """Phase speed from the unwrapped spectral phase difference."""
+def phase_delay(near, far, dt, dz, floor=0.05):
+    """Unwrapped phase of ``near`` minus ``far``, locked to the travel time at the spectral peak."""
     freq, spec = spectrum(np.stack([near, far]), dt)
     dphi = np.unwrap(np.angle(spec[0]) - np.angle(spec[1]))
     # A noisy bin can slip the unwrap by 2π; lock the branch to the travel time at the spectral peak.
     peak = int(np.argmax(np.abs(spec[1])))
     dphi += 2 * np.pi * np.round((2 * np.pi * freq[peak] * dz / C0 - dphi[peak]) / (2 * np.pi))
     loud = (np.abs(spec[0]) > floor * np.abs(spec[0]).max()) & (np.abs(spec[1]) > floor * np.abs(spec[1]).max())
-    band = loud & (freq > 0) & (dphi > 0)
+    return freq, dphi, loud & (freq > 0)
+
+
+def phase_velocity(near, far, dt, dz):
+    """Phase speed from the unwrapped spectral phase difference."""
+    freq, dphi, loud = phase_delay(near, far, dt, dz)
+    band = loud & (dphi > 0)
     speed = np.full(freq.shape, np.nan)
     speed[band] = 2 * np.pi * freq[band] * dz / dphi[band]
     return freq, speed
+
+
+def stft(trace, dt, window_s=1.6e-6, hop_s=0.04e-6):
+    """Short-time spectrum. Window and hop are set in seconds so the picture is independent of ``dt``."""
+    nperseg = max(32, int(window_s / dt))
+    hop = max(1, int(hop_s / dt))
+    pad = nperseg // 2
+    trace = np.pad(np.asarray(trace), pad)
+    window = np.hanning(nperseg)
+    starts = np.arange(0, len(trace) - nperseg + 1, hop)
+    frames = np.stack([trace[start : start + nperseg] * window for start in starts])
+    freq, spec = spectrum(frames, dt)
+    time = (starts + nperseg / 2 - pad) * dt
+    return freq, time, np.abs(spec).T
 
 
 def alpha_np_m(freq, y=Y, alpha0_db=ALPHA0_DB):
@@ -97,72 +117,130 @@ def save_pulse(lossless, absorbing, dt, t):
     z_m = (np.array(DEPTHS) - SRC) * DX
     x_mm = z_m * 1e3
     colors = plt.cm.viridis(np.linspace(0.15, 0.85, len(DEPTHS)))
-    fig = plt.figure(figsize=(8.8, 8.6), constrained_layout=True)
-    grid = fig.add_gridspec(3, 2)
-    axes = np.array([[fig.add_subplot(grid[r, c]) for c in range(2)] for r in range(2)])
+    # One column and larger type so the panels stay readable at phone width.
+    plt.rcParams.update({"font.size": 15, "axes.titlesize": 16, "axes.labelsize": 16, "xtick.labelsize": 14, "ytick.labelsize": 14})
+    fig = plt.figure(figsize=(6.4, 17.4), constrained_layout=True)
+    grid = fig.add_gridspec(5, 1)
+    axes = np.array([[fig.add_subplot(grid[r, 0])] for r in range(4)])
 
     t0 = max(0.0, t_us[np.argmax(np.abs(lossless[0]))] - 1.2)
     t1 = t_us[np.argmax(np.abs(lossless[-1]))] + 1.2
     for i, (z, color) in enumerate(zip(x_mm, colors)):
         axes[0, 0].plot(t_us, lossless[i], color="0.7", lw=1.0)
-        axes[0, 0].plot(t_us, absorbing[i], color=color, lw=1.4, label=rf"$z={z:.1f}\,\mathrm{{mm}}$")
+        axes[0, 0].plot(t_us, absorbing[i], color=color, lw=1.6, label=rf"$z={z:.1f}\,\mathrm{{mm}}$")
     axes[0, 0].set_xlim(t0, t1)
     axes[0, 0].set_xlabel("time (µs)")
     axes[0, 0].set_ylabel("pressure (Pa)")
     axes[0, 0].set_title("traces: grey lossless, colour absorbing")
-    axes[0, 0].legend(fontsize=8, frameon=False)
+    axes[0, 0].legend(fontsize=13, frameon=False, ncol=2, loc="upper right")
 
     freq, spec = spectrum(absorbing, dt)
     spec = np.abs(spec)
     spec0 = spec[0]
     scale = spec0.max()
     for i, color in enumerate(colors):
-        axes[0, 1].plot(freq / 1e6, spec[i] / scale, color=color, lw=1.4)
+        axes[1, 0].plot(freq / 1e6, spec[i] / scale, color=color, lw=1.6)
         if i:
             decay = np.exp(-alpha_np_m(freq) * (z_m[i] - z_m[0]))
-            axes[0, 1].plot(freq / 1e6, spec0 * decay / scale, color=color, lw=1.0, ls="--")
-    axes[0, 1].set_xlim(1.0, 10.0)
-    axes[0, 1].set_xlabel("frequency (MHz)")
-    axes[0, 1].set_ylabel("spectrum / first-sensor peak")
-    axes[0, 1].set_title("spectra; dashed = analytic decay")
+            axes[1, 0].plot(freq / 1e6, spec0 * decay / scale, color=color, lw=1.1, ls="--")
+    axes[1, 0].set_xlim(1.0, 10.0)
+    axes[1, 0].set_xlabel("frequency (MHz)")
+    axes[1, 0].set_ylabel("spectrum / first-sensor peak")
+    axes[1, 0].set_title("spectra; dashed = analytic decay")
 
     peak_l = np.max(np.abs(lossless), axis=1)
     peak_a = np.max(np.abs(absorbing), axis=1)
-    axes[1, 0].plot(x_mm, peak_l / peak_l[0], "o-", color="0.5", label="lossless")
-    axes[1, 0].plot(x_mm, peak_a / peak_a[0], "o-", color="C0", label="absorbing")
-    axes[1, 0].plot(x_mm, np.exp(-alpha_np_m(F0) * (z_m - z_m[0])), "k--", lw=1.2, label=r"$e^{-\alpha(f_0)\Delta z}$")
-    axes[1, 0].set_xlabel("distance from source (mm)")
-    axes[1, 0].set_ylabel("peak / first sensor")
-    axes[1, 0].legend(fontsize=8, frameon=False)
+    axes[2, 0].plot(x_mm, peak_l / peak_l[0], "o-", color="0.5", label="lossless")
+    axes[2, 0].plot(x_mm, peak_a / peak_a[0], "o-", color="C0", label="absorbing")
+    axes[2, 0].plot(x_mm, np.exp(-alpha_np_m(F0) * (z_m - z_m[0])), "k--", lw=1.2, label=r"$e^{-\alpha(f_0)\Delta z}$")
+    axes[2, 0].set_xlabel("distance from source (mm)")
+    axes[2, 0].set_ylabel("peak / first sensor")
+    axes[2, 0].legend(fontsize=13, frameon=False)
 
     centroid = []
     for i in range(len(DEPTHS)):
         weight = spec[i] ** 2
         centroid.append(np.sum(freq * weight) / np.sum(weight) / 1e6)
-    axes[1, 1].plot(x_mm, centroid, "o-", color="C3")
-    axes[1, 1].set_xlabel("distance from source (mm)")
-    axes[1, 1].set_ylabel("spectral centroid (MHz)")
-    axes[1, 1].set_title("centre frequency falls with depth")
+    axes[3, 0].plot(x_mm, centroid, "o-", color="C3")
+    axes[3, 0].set_xlabel("distance from source (mm)")
+    axes[3, 0].set_ylabel("spectral centroid (MHz)")
+    axes[3, 0].set_title("centre frequency falls with depth")
 
-    # Span the last row so the dispersion curve stays readable on a narrow screen.
-    disp = fig.add_subplot(grid[2, :])
+    disp = fig.add_subplot(grid[4, 0])
     dz = (DEPTHS[-1] - DEPTHS[0]) * DX
     freq_l, c_l = phase_velocity(lossless[0], lossless[-1], dt, dz)
     freq_a, c_a = phase_velocity(absorbing[0], absorbing[-1], dt, dz)
     band = np.isfinite(c_a)
-    disp.plot(freq_l / 1e6, c_l - C0, color="0.55", lw=1.4, label="lossless")
-    disp.plot(freq_a / 1e6, c_a - C0, color="C0", lw=1.6, label="absorbing")
-    disp.plot(freq_a[band] / 1e6, phase_speed(freq_a[band], Y) - C0, "k--", lw=1.2, label="Kramers–Kronig")
+    disp.plot(freq_l / 1e6, c_l - C0, color="0.55", lw=1.6, label="lossless")
+    disp.plot(freq_a / 1e6, c_a - C0, color="C0", lw=1.8, label="absorbing")
+    disp.plot(freq_a[band] / 1e6, phase_speed(freq_a[band], Y) - C0, "k--", lw=1.3, label="Kramers–Kronig")
     disp.axhline(0.0, color="0.75", lw=0.8, zorder=0)
     disp.set_xlim(freq_a[band][0] / 1e6, freq_a[band][-1] / 1e6)
     disp.set_xlabel("frequency (MHz)")
     disp.set_ylabel(r"$c(f)-c_0$ (m/s)")
     disp.set_title("dispersion curve: phase velocity vs frequency")
-    disp.legend(fontsize=8, frameon=False)
+    disp.legend(fontsize=13, frameon=False, loc="upper left")
 
     out = HERE / "absorption_pulse.png"
-    fig.savefig(out, dpi=120)
+    fig.savefig(out, dpi=140)
     plt.close(fig)
+    plt.rcParams.update(plt.rcParamsDefault)
+    return out
+
+
+def save_fourier(lossless, absorbing, dt, t):
+    """Spectrograms and the dispersive phase residual behind the dispersion curve."""
+    plt.rcParams.update({"font.size": 15, "axes.titlesize": 16, "axes.labelsize": 16, "xtick.labelsize": 14, "ytick.labelsize": 14})
+    z_m = (np.array(DEPTHS) - SRC) * DX
+    x_mm = z_m * 1e3
+    colors = plt.cm.viridis(np.linspace(0.15, 0.85, len(DEPTHS)))
+    specs = [stft(absorbing[i], dt) for i in range(len(DEPTHS))]
+    peak_db = max(20 * np.log10(np.maximum(mag.max(), 1e-30)) for _, _, mag in specs)
+    fig = plt.figure(figsize=(6.4, 15.6), constrained_layout=True)
+    grid = fig.add_gridspec(5, 2, width_ratios=[1, 0.045], height_ratios=[1, 1, 1, 1, 1.45])
+    image = None
+    for i, (freq, time, mag) in enumerate(specs):
+        ax = fig.add_subplot(grid[i, 0])
+        arrival = t[np.argmax(np.abs(absorbing[i]))]
+        db = 20 * np.log10(np.maximum(mag, 1e-30)) - peak_db
+        image = ax.pcolormesh((time - arrival) * 1e6, freq / 1e6, db, shading="auto", cmap="magma", vmin=-40, vmax=0)
+        ax.set_xlim(-0.7, 0.7)
+        ax.set_ylim(1.0, 10.0)
+        ax.set_ylabel("frequency (MHz)")
+        ax.set_title(rf"spectrogram, $z={x_mm[i]:.1f}\,\mathrm{{mm}}$")
+        if i < len(DEPTHS) - 1:
+            ax.set_xticklabels([])
+        else:
+            ax.set_xlabel("time from arrival (µs)")
+    fig.colorbar(image, cax=fig.add_subplot(grid[:4, 1]), label="level (dB re peak)")
+
+    phase = fig.add_subplot(grid[4, :])
+    for i, color in enumerate(colors):
+        dz = z_m[i] - z_m[0]
+        if dz == 0:
+            continue
+        freq, dphi_l, loud_l = phase_delay(lossless[0], lossless[i], dt, dz)
+        _, dphi_a, loud_a = phase_delay(absorbing[0], absorbing[i], dt, dz)
+        travel = 2 * np.pi * freq * dz / C0
+        residual_l = np.where(loud_l, dphi_l - travel, np.nan)
+        residual_a = np.where(loud_a, dphi_a - travel, np.nan)
+        kk = 2 * np.pi * freq * dz * (1 / phase_speed(freq, Y) - 1 / C0)
+        phase.plot(freq / 1e6, residual_l, color=color, lw=1.2, ls=":")
+        phase.plot(freq / 1e6, residual_a, color=color, lw=1.8)
+        phase.plot(freq[loud_a] / 1e6, kk[loud_a], color="k", lw=1.1, ls="--")
+    phase.axhline(0.0, color="0.75", lw=0.8, zorder=0)
+    phase.set_xlim(1.2, 8.5)
+    phase.set_xlabel("frequency (MHz)")
+    phase.set_ylabel("phase residual (rad)")
+    phase.set_title("phase residual after removing $2\\pi f\\Delta z/c_0$")
+    phase.plot([], [], color="0.3", lw=1.8, label="absorbing")
+    phase.plot([], [], color="0.3", lw=1.2, ls=":", label="lossless")
+    phase.plot([], [], color="k", lw=1.1, ls="--", label="Kramers–Kronig")
+    phase.legend(fontsize=13, frameon=False, loc="lower left")
+    out = HERE / "absorption_fourier.png"
+    fig.savefig(out, dpi=140)
+    plt.close(fig)
+    plt.rcParams.update(plt.rcParamsDefault)
     return out
 
 
@@ -234,6 +312,7 @@ def main():
     lossless, dt, t = simulate(False)
     absorbing, _, _ = simulate(True)
     print(save_pulse(lossless, absorbing, dt, t))
+    print(save_fourier(lossless, absorbing, dt, t))
     field_l, _, _ = simulate(False, record_line=True)
     field_a, _, _ = simulate(True, record_line=True)
     for path in save_pulse_gif(field_l, field_a, dt):
