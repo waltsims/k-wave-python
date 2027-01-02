@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -246,6 +247,92 @@ def test_concurrent_array_publication_preserves_existing_file(tmp_path, monkeypa
         np.testing.assert_array_equal(np.load(document["source"]["p0"]["path"]), config["source"]["p0"])
     assert len(list(tmp_path.glob("*.npy"))) == 1
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_plan_rejects_invalid_json_and_missing_sound_speed(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text("{")
+    with pytest.raises(KWaveInputError, match="Invalid JSON"):
+        plan(path)
+    config, _ = simulation_case()
+    config["medium"].pop("sound_speed")
+    with pytest.raises(KWaveInputError, match="Sound speed"):
+        plan(config, array_dir=tmp_path)
+
+
+def test_plan_accepts_cfl_without_t_end(tmp_path):
+    config, _ = simulation_case()
+    config["grid"].pop("Nt")
+    config["grid"].pop("dt")
+    config["grid"]["cfl"] = 0.3
+    document = plan(config, array_dir=tmp_path).to_dict()
+    assert document["grid"]["Nt"] > 1 and document["grid"]["dt"] > 0
+
+
+def test_plan_wraps_unexpected_library_errors(monkeypatch):
+    def boom(*args, **kwargs):
+        raise ValueError("library rejected the grid")
+
+    monkeypatch.setattr("kwave.agent.config._prepare_simulation", boom)
+    config, _ = simulation_case()
+    with pytest.raises(KWaveInputError, match="library rejected the grid") as exc:
+        plan(config)
+    assert exc.value.field == "config"
+
+
+def test_cli_parser_and_module_entrypoint(monkeypatch):
+    import runpy
+
+    from kwave.agent.cli import Parser
+
+    with pytest.raises(KWaveInputError, match="bad flag") as exc:
+        Parser().error("bad flag")
+    assert exc.value.code == "CLI_USAGE"
+    monkeypatch.setattr(sys, "argv", ["kwpy"])
+    monkeypatch.delitem(sys.modules, "kwave.agent.cli")
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("kwave.agent.cli", run_name="__main__")
+    assert stopped.value.code == 0
+
+
+def test_cpp_helpers_cover_cartesian_mask_and_save_only_guard():
+    from kwave.kspaceFirstOrder import _prepare_cpp_simulation, _save_cpp_inputs, _warn_cpp_options
+
+    _, (grid, medium, source, sensor) = simulation_case()
+    sensor.mask = np.array([[0.0], [0.0]])
+    with pytest.warns(UserWarning, match="dtype="):
+        _warn_cpp_options(np.float32, True)
+    with pytest.warns(UserWarning, match="use_kspace=False"):
+        _warn_cpp_options(np.float64, False)
+    simulation = _prepare_cpp_simulation(grid, medium, source, sensor, pml_size=(2, 2), pml_alpha=(2, 2), use_sg=True)
+    assert simulation.sensor.mask.shape == (16, 16)
+    with pytest.raises(ValueError, match="data_path"):
+        _save_cpp_inputs(simulation, None, (2, 2), True)
+
+
+def test_python_solver_warns_when_pml_size_is_omitted():
+    from types import SimpleNamespace
+
+    from kwave.solvers.kspace_solver import Simulation
+
+    _, objects = simulation_case()
+    with pytest.warns(UserWarning, match="without explicit pml_size"):
+        Simulation(*objects)
+    Simulation(SimpleNamespace(), *objects[1:])
+
+
+def test_array_digest_gives_up_after_repeated_sharing_violations(tmp_path, monkeypatch):
+    from kwave.agent.config import _file_digest
+
+    path = tmp_path / "array.npy"
+    np.save(path, np.array([1.0]))
+    def locked(*args, **kwargs):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "open", locked)
+    monkeypatch.setattr("kwave.agent.config.time.sleep", lambda *_: None)
+    with pytest.raises(PermissionError, match="locked"):
+        _file_digest(path)
 
 
 def test_array_digest_retries_windows_sharing_violation(tmp_path, monkeypatch):
