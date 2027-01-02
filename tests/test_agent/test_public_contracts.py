@@ -326,6 +326,7 @@ def test_array_digest_gives_up_after_repeated_sharing_violations(tmp_path, monke
 
     path = tmp_path / "array.npy"
     np.save(path, np.array([1.0]))
+
     def locked(*args, **kwargs):
         raise PermissionError("locked")
 
