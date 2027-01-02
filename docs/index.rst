@@ -15,6 +15,7 @@ k-Wave is an open source acoustics toolbox for MATLAB and C++ developed by Bradl
 
    get_started/first_simulation
    get_started/new_api
+   get_started/agents
    get_started/grid_overview
    get_started/medium_overview
    get_started/source_overview
@@ -52,6 +53,7 @@ k-Wave is an open source acoustics toolbox for MATLAB and C++ developed by Bradl
    :hidden:
 
    development/development_environment
+   coding-style
    get_started/contrib
 
 .. toctree::

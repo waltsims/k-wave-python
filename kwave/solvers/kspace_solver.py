@@ -4,6 +4,7 @@ Supports 1D, 2D, and 3D k-space pseudospectral wave propagation.
 
 Design: Simulation class with setup/step separation for debuggability.
 """
+
 import warnings
 from types import SimpleNamespace
 
@@ -199,11 +200,9 @@ class Simulation:
         self._complex_dtype = np.complex64 if self._dtype is np.float32 else np.complex128
         # kWaveGrid doesn't have pml_size_x attrs; warn if PML will silently be disabled
         if pml_size is None:
-            from kwave.kgrid import kWaveGrid as _KWG
+            from kwave.kgrid import kWaveGrid
 
-            if isinstance(kgrid, _KWG):
-                import warnings
-
+            if isinstance(kgrid, kWaveGrid):
                 warnings.warn(
                     "Simulation received a kWaveGrid without explicit pml_size; "
                     "PML will be disabled. Pass pml_size=(20,)*kgrid.dim or use "
@@ -294,7 +293,7 @@ class Simulation:
                 self._extract = lambda f, _i=idx: f.ravel()[_i]
             else:
                 raise ValueError(
-                    f"Sensor mask shape {mask_arr.shape} is neither binary " f"(numel={grid_numel}) nor Cartesian ({self.ndim}, N_points)"
+                    f"Sensor mask shape {mask_arr.shape} is neither binary (numel={grid_numel}) nor Cartesian ({self.ndim}, N_points)"
                 )
 
         # Parse sensor.record (default matches MATLAB: pressure time-series + final snapshot)
@@ -747,9 +746,7 @@ class Simulation:
 
         # Equation of state:  p = c0^2 * (rho + absorption - dispersion + nonlinearity)
         rho_total = _array_sum(self.rho_split)
-        self.p = self.c0_sq * (
-            rho_total + self._absorption(div_u_total) - self._dispersion(rho_total) + self._nonlinearity(rho_total)
-        )
+        self.p = self.c0_sq * (rho_total + self._absorption(div_u_total) - self._dispersion(rho_total) + self._nonlinearity(rho_total))
 
         # At t=0, override equation of state with p0; set u(dt/2) for leapfrog.
         # MATLAB convention (kspaceFirstOrder2D.m line 920): u(dt/2) = +dt/(2*rho) * grad(p0)
@@ -775,19 +772,17 @@ class Simulation:
         self.t += 1
         return self
 
-    def run(self):
+    def run(self, progress_callback=None):
         """Run simulation to completion. Returns results dict."""
         if not self._is_setup:
             self.setup()
         remaining = self.Nt - self.t
-        if not self.quiet and remaining > 0:
-            with tqdm(total=remaining, desc="k-Wave", unit="step") as pbar:
-                while self.t < self.Nt:
-                    self.step()
-                    pbar.update(1)
-        else:
+        with tqdm(total=remaining, desc="k-Wave", unit="step", disable=self.quiet or remaining <= 0) as progress:
             while self.t < self.Nt:
                 self.step()
+                if progress_callback is not None:
+                    progress_callback(self.t, self.Nt)
+                progress.update(1)
         # Copy to CPU one-by-one, freeing GPU memory as we go
         result = {}
         for k in list(self.sensor_data):

@@ -36,6 +36,9 @@ dependencies = [
     "tqdm>=4.60"
 ]
 
+[project.scripts]
+kwpy = "kwave.agent.cli:main"
+
 [project.urls]
 Homepage = "http://www.k-wave.org/"
 Documentation = "https://waltersimson.com/k-wave-python/"

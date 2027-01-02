@@ -1,4 +1,5 @@
 """Tests for kspaceFirstOrder validation."""
+
 import numpy as np
 import pytest
 
@@ -7,6 +8,7 @@ from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.ksource import kSource
+from kwave.kspaceFirstOrder import _resolve_dtype
 from kwave.solvers.validation import (
     validate_cfl,
     validate_medium,
@@ -34,6 +36,14 @@ class TestTimeStepValidation:
     def test_valid_time(self, kgrid_2d):
         validate_time_stepping(kgrid_2d)  # should not raise
 
+    def test_nonpositive_steps_and_dt(self, kgrid_2d):
+        kgrid_2d.Nt, kgrid_2d.dt = 0, 1e-8
+        with pytest.raises(ValueError, match="Nt must be >= 1"):
+            validate_time_stepping(kgrid_2d)
+        kgrid_2d.Nt, kgrid_2d.dt = 10, 0
+        with pytest.raises(ValueError, match="dt must be > 0"):
+            validate_time_stepping(kgrid_2d)
+
 
 class TestMediumValidation:
     def test_valid_homogeneous(self, kgrid_2d):
@@ -54,6 +64,15 @@ class TestMediumValidation:
         medium = kWaveMedium(sound_speed=1500, density=np.ones(100))
         with pytest.raises(ValueError, match="density"):
             validate_medium(medium, kgrid_2d)
+
+    def test_negative_alpha_coeff(self, kgrid_2d):
+        medium = kWaveMedium(sound_speed=1500, alpha_coeff=-0.1)
+        with pytest.raises(ValueError, match="non-negative"):
+            validate_medium(medium, kgrid_2d)
+
+    def test_alpha_coeff_without_power(self, kgrid_2d):
+        medium = kWaveMedium(sound_speed=1500, alpha_coeff=0.5, alpha_power=None)
+        validate_medium(medium, kgrid_2d)
 
 
 class TestPmlValidation:
@@ -97,6 +116,25 @@ class TestSourceValidation:
         with pytest.raises(ValueError, match="p_mask"):
             validate_source(source, kgrid_2d)
 
+    def test_source_masks_and_velocity_ranks(self, kgrid_2d):
+        source = kSource()
+        source.p_mask = np.ones(3)
+        with pytest.raises(ValueError, match="p_mask"):
+            validate_source(source, kgrid_2d)
+        source = kSource()
+        source.ux = np.ones(4)
+        with pytest.raises(ValueError, match="u_mask"):
+            validate_source(source, kgrid_2d)
+        source.u_mask = np.ones(3)
+        with pytest.raises(ValueError, match="u_mask"):
+            validate_source(source, kgrid_2d)
+        source = kSource()
+        source.u_mask = np.ones((64, 64))
+        source.ux = np.ones(4)
+        source.uy = np.ones((2, 4))
+        with pytest.raises(ValueError, match="single"):
+            validate_source(source, kgrid_2d)
+
 
 class TestSensorValidation:
     def test_sensor_mask_wrong_size(self, kgrid_2d):
@@ -110,6 +148,11 @@ class TestSensorValidation:
 
     def test_none_sensor(self, kgrid_2d):
         validate_sensor(None, kgrid_2d)
+
+
+def test_resolve_dtype_rejects_non_numpy_values():
+    with pytest.raises(ValueError, match="numpy dtype"):
+        _resolve_dtype(object())
 
 
 class TestIntegration:

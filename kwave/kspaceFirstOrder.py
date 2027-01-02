@@ -112,14 +112,48 @@ def _resolve_dtype(value):
         hint = ""
         if framework in ("torch", "jax", "jaxlib", "tensorflow"):
             hint = f" {framework}.dtype objects aren't supported; pass the equivalent numpy dtype (np.float32 / np.float64)."
-        raise ValueError(
-            f"dtype must be a numpy dtype, type, or string (e.g. 'float32', 'single'), got {value!r}.{hint}"
-        ) from e
+        raise ValueError(f"dtype must be a numpy dtype, type, or string (e.g. 'float32', 'single'), got {value!r}.{hint}") from e
     if resolved is np.float32:
         return np.float32
     if resolved is np.float64:
         return np.float64
     raise ValueError(f"dtype must resolve to float32 or float64; got {resolved.__name__} from {value!r}")
+
+
+def _warn_cpp_options(dtype, use_kspace):
+    if dtype is not np.float64:
+        warnings.warn(
+            f"dtype={np.dtype(dtype).name!r} has no effect with backend='cpp'; the C++ binary "
+            "uses fixed internal precision regardless. Use backend='python' to control "
+            "computational precision.",
+            stacklevel=3,
+        )
+
+    if not use_kspace:
+        warnings.warn(
+            "use_kspace=False has no effect with backend='cpp'; the C++ binary always applies k-space correction.",
+            stacklevel=3,
+        )
+
+
+def _prepare_cpp_simulation(kgrid, medium, source, sensor, *, pml_size, pml_alpha, use_sg):
+    from kwave.solvers.cpp_simulation import CppSimulation
+    from kwave.utils.conversion import cart2grid
+
+    if sensor is not None and sensor.mask is not None and _is_cartesian_mask(sensor.mask, kgrid.dim):
+        sensor = copy.copy(sensor)
+        sensor.mask, _, _ = cart2grid(kgrid, np.asarray(sensor.mask), order="C")
+    return CppSimulation(kgrid, medium, source, sensor, pml_size=pml_size, pml_alpha=pml_alpha, use_sg=use_sg)
+
+
+def _save_cpp_inputs(simulation, data_path, pml_size, pml_inside):
+    if data_path is None:
+        raise ValueError("data_path must be provided when save_only=True (the HDF5 files must persist for cluster submission).")
+    input_file, output_file = simulation.prepare(data_path=data_path)
+    result = {"input_file": input_file, "output_file": output_file, "binary_flags": simulation.flags}
+    if not pml_inside:
+        result["pml_size"] = pml_size
+    return result
 
 
 def kspaceFirstOrder(
@@ -144,6 +178,7 @@ def kspaceFirstOrder(
     num_threads: Optional[int] = None,
     device_num: Optional[int] = None,
     binary_path: Optional[str] = None,
+    progress_callback=None,
 ) -> dict:
     """Run a k-Wave simulation.
 
@@ -211,6 +246,8 @@ def kspaceFirstOrder(
             only).  If ``None`` a temporary directory is created and cleaned
             up automatically after the run.  Set explicitly to inspect or
             reuse the HDF5 files.  Default ``None``.
+        progress_callback: Optional Python-backend callback (step, total) after
+            each timestep, including quiet runs. C++ callbacks are unsupported.
         quiet: Suppress progress output.  Default ``False``.
         debug: Print detailed diagnostic output.  Default ``False``.
         num_threads: Thread count for the C++ OMP binary.  ``None`` uses all
@@ -250,6 +287,9 @@ def kspaceFirstOrder(
 
     validate_simulation(kgrid, medium, source, sensor, pml_size=pml_size)
 
+    if backend == "cpp" and progress_callback is not None:
+        raise ValueError("progress_callback is supported only by the Python backend.")
+
     # --- Shared pre-processing (both backends) ---
 
     if not pml_inside:
@@ -281,46 +321,34 @@ def kspaceFirstOrder(
             pml_inside=pml_inside,
             quiet=quiet,
             dtype=dtype,
-        ).run()
+        ).run(progress_callback=progress_callback)
 
-    elif backend == "cpp":
-        from kwave.solvers.cpp_simulation import CppSimulation
+    else:
         from kwave.utils.checks import check_alpha_mode_cpp_compatible, warn_alpha_power_near_unity_cpp
 
         check_alpha_mode_cpp_compatible(medium)
         warn_alpha_power_near_unity_cpp(medium)
-
-        if dtype is not np.float64:
-            warnings.warn(
-                f"dtype={np.dtype(dtype).name!r} has no effect with backend='cpp'; the C++ binary "
-                "uses fixed internal precision regardless. Use backend='python' to control "
-                "computational precision.",
-                stacklevel=2,
-            )
-
-        if not use_kspace:
-            warnings.warn(
-                "use_kspace=False has no effect with backend='cpp'; the C++ binary always applies k-space correction.",
-                stacklevel=2,
-            )
-
-        # Convert Cartesian sensor mask to binary grid (cpp binary requires binary masks)
-        if sensor is not None and sensor.mask is not None and _is_cartesian_mask(sensor.mask, kgrid.dim):
-            from kwave.utils.conversion import cart2grid
-
-            sensor = copy.copy(sensor)
-            sensor.mask, _, _ = cart2grid(kgrid, np.asarray(sensor.mask), order="C")
-
-        cpp_sim = CppSimulation(kgrid, medium, source, sensor, pml_size=pml_size, pml_alpha=pml_alpha, use_sg=use_sg)
+        _warn_cpp_options(dtype, use_kspace)
+        simulation = _prepare_cpp_simulation(
+            kgrid,
+            medium,
+            source,
+            sensor,
+            pml_size=pml_size,
+            pml_alpha=pml_alpha,
+            use_sg=use_sg,
+        )
         if save_only:
-            if data_path is None:
-                raise ValueError("data_path must be provided when save_only=True (the HDF5 files must persist for cluster submission).")
-            input_file, output_file = cpp_sim.prepare(data_path=data_path)
-            result = {"input_file": input_file, "output_file": output_file, "binary_flags": cpp_sim.flags}
-            if not pml_inside:
-                result["pml_size"] = pml_size
-            return result
-        result = cpp_sim.run(device=device, num_threads=num_threads, device_num=device_num, quiet=quiet, debug=debug, data_path=data_path, binary_path=binary_path)
+            return _save_cpp_inputs(simulation, data_path, pml_size, pml_inside)
+        result = simulation.run(
+            device=device,
+            num_threads=num_threads,
+            device_num=device_num,
+            quiet=quiet,
+            debug=debug,
+            data_path=data_path,
+            binary_path=binary_path,
+        )
 
     # --- Post-processing: strip PML from full-grid fields ---
 

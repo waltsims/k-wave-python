@@ -81,6 +81,8 @@ html_theme_options = {
 }
 
 html_static_path = ["_static"]
+# Publish agent discovery at the documentation root.
+html_extra_path = ["llms.txt"]
 
 # -- Options for todo extension ----------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/extensions/todo.html#configuration

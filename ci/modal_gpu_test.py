@@ -73,6 +73,28 @@ def run_smoke_tests():
         cpu32 = run(setup, backend="python", device="cpu", dtype=np.float32)
         check(f"{name} python GPU float32", run(setup, backend="python", device="gpu", dtype=np.float32), cpu32)
 
+    import tempfile
+
+    from kwave.agent import run as agent_run
+
+    kgrid, medium, source = setup_2d()
+    kgrid.setTime(25, kgrid.dt)
+    config = {
+        "grid": {"N": [int(n) for n in kgrid.N], "spacing": [float(d) for d in kgrid.spacing], "Nt": int(kgrid.Nt), "dt": float(kgrid.dt)},
+        "medium": {"sound_speed": 1500.0, "density": 1000.0, "alpha_coeff": 0.75, "alpha_power": 1.5},
+        "source": {"p0": np.asarray(source.p0).tolist()},
+        "sensor": {"record": ["p"]},
+        "options": {"backend": "cpp", "device": "gpu", "pml_inside": True, "smooth_p0": False},
+    }
+    with tempfile.TemporaryDirectory() as out:
+        run_dir = Path(out) / "run"
+        manifest = agent_run(config, run_dir)
+        pressure = np.load(run_dir / "p.npy")
+        assert pressure.shape == (int(np.prod(kgrid.N)), int(kgrid.Nt))
+        assert np.isfinite(pressure).all()
+        assert np.max(np.abs(pressure)) > 0
+        print(f"2D agent cpp GPU: shape={manifest['outputs']['p']['shape']}")
+
 
 @app.local_entrypoint()
 def main(gpu: str = "T4"):
