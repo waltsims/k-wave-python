@@ -133,8 +133,27 @@ def test_steered_plane_wave_matches_far_field_focus_limit():
     direction = np.array([np.cos(theta), np.sin(theta), 0.0])
 
     steered = transmit_delays(centers, sound_speed, direction=direction)
-    far_focused = transmit_delays(centers, sound_speed, focus=1e4 * direction)
-    assert np.allclose(steered, far_focused, atol=1e-10)
+    far_focused = transmit_delays(centers, sound_speed, focus=1e6 * direction)
+    assert np.allclose(steered, far_focused, atol=1e-12)
+
+
+def test_extreme_direction_magnitudes_and_overflow_guards():
+    centers = np.array([[0.0, -1e-3, 0.0], [0.0, 0.0, 0.0], [0.0, 1e-3, 0.0]])
+    ref = transmit_delays(centers, 1540.0, direction=[1.0, 1.0, 0.0])
+    huge = transmit_delays(centers, 1540.0, direction=[1e200, 1e200, 0.0])
+    tiny = transmit_delays(centers, 1540.0, direction=[1e-200, 1e-200, 0.0])
+    assert np.allclose(huge, ref, atol=1e-15)
+    assert np.allclose(tiny, ref, atol=1e-15)
+
+    # Single element and 2D single-transmit shape handling
+    single_el = transmit_delays([[0.0, 2e-3]], 1500.0, direction=[[1.0, 0.0]])
+    assert single_el.shape == (1, 1)
+    assert single_el[0, 0] == 0.0
+
+    with pytest.raises(ValueError, match="non-finite"):
+        transmit_delays(centers, 1e-320, focus=[1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="non-finite"):
+        transmit_delays(centers, 1540.0, focus=[1e308, 0.0, 0.0])
 
 
 def test_multi_transmit_per_row_and_common_offset():
@@ -178,9 +197,14 @@ def test_validation_errors():
     with pytest.raises(ValueError, match="Exactly one"):
         transmit_delays(centers, 1540.0, focus=[20e-3, 0.0, 0.0], direction=[1.0, 0.0, 0.0])
 
-    for bad_c in (0.0, -1500.0, np.nan, np.inf, True, [1500.0]):
+    for bad_c in (0.0, -1500.0, np.nan, np.inf, True, np.bool_(True), "1540", None, 1540 + 0j, [1500.0]):
         with pytest.raises(ValueError, match="sound_speed"):
             transmit_delays(centers, bad_c, direction=[1.0, 0.0, 0.0])
+
+    with pytest.raises(ValueError, match="real numeric"):
+        transmit_delays(np.array([[0.0, 1.0 + 1j, 0.0]]), 1540.0, direction=[1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="real numeric"):
+        transmit_delays(centers, 1540.0, focus=[20e-3 + 1j, 0.0, 0.0])
 
     with pytest.raises(ValueError, match="non-zero norm"):
         transmit_delays(centers, 1540.0, direction=[0.0, 0.0, 0.0])
